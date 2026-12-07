@@ -36,7 +36,7 @@ export async function loadIndex(/** @type {typeof fetch} */ f = fetch) {
   return inflight;
 }
 
-const KIND_BONUS = { page: 40, building: 24, investing: 12, reading: 0 };
+const KIND_BONUS = { page: 40, research: 24, building: 24, investing: 12, reading: 0 };
 
 /**
  * Higher is better. The tiers matter more than the exact numbers:

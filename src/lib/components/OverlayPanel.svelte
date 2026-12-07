@@ -3,9 +3,7 @@
   import BrandMark from './BrandMark.svelte';
   import FindTrigger from './FindTrigger.svelte';
   import { ui } from '$lib/state/ui.svelte.js';
-  import { NAV, LEGAL_ROWS } from '$lib/site.js';
-
-  const SOCIAL_LINKS = LEGAL_ROWS.flat();
+  import { NAV, SOCIAL_LINKS } from '$lib/site.js';
 
   let currentTop = $derived('/' + (page.url.pathname.split('/').filter(Boolean)[0] ?? ''));
   let normalizedPath = $derived(
@@ -28,7 +26,7 @@
       aria-label="Richard Liu — home"
       onclick={() => ui.closeMenu()}
     >
-      <BrandMark variant="full" />
+      <BrandMark />
     </a>
 
     <button
@@ -40,9 +38,7 @@
       Close
     </button>
 
-    <label for="nojs-nav-toggle" class="overlay-panel__close nojs-only">
-      Close
-    </label>
+    <label for="nojs-nav-toggle" class="overlay-panel__close nojs-only">Close</label>
   </div>
 
   <div class="overlay-panel__list">
@@ -56,17 +52,7 @@
       >
         <span>{item.label}</span>
       </a>
-      {#if item.sub}
-        {#each item.sub as sub (sub.href)}
-          <a
-            class="overlay-panel__link overlay-panel__link--sub type-nav-mobile"
-            href={sub.href}
-            onclick={() => ui.closeMenu()}
-          >
-            <span>{sub.label}</span>
-          </a>
-        {/each}
-      {:else if currentTop === item.href && activeSections.length > 0}
+      {#if currentTop === item.href && activeSections.length > 0}
         <div class="overlay-panel__sections">
           {#each activeSections as section, i (section.id)}
             <a
@@ -94,8 +80,8 @@
         <a
           class="overlay-panel__social-link"
           href={link.href}
-          target={link.external ? '_blank' : undefined}
-          rel={link.external ? 'noreferrer noopener' : undefined}
+          target="_blank"
+          rel="noreferrer noopener"
           onclick={() => ui.closeMenu()}
         >
           {link.label}
@@ -136,8 +122,6 @@
   .overlay-panel__brand {
     display: inline-flex;
     align-items: center;
-    color: inherit;
-    text-decoration: none;
   }
 
   .overlay-panel__close {
@@ -145,19 +129,14 @@
     border: 0;
     background: transparent;
     padding: 0;
-    margin: 0;
-    font-family: var(--font-family-sans);
     font-size: var(--font-size-nav);
-    font-weight: 400;
     line-height: var(--line-height-nav);
-    color: var(--color-text-primary);
     cursor: pointer;
     transition: opacity 0.15s ease;
   }
 
   .overlay-panel__close:active,
   .overlay-panel__close:focus-visible {
-    color: var(--color-text-primary);
     opacity: 0.7;
   }
 
@@ -170,16 +149,9 @@
   .overlay-panel__link {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     padding: 12px 0;
     border-bottom: 1px solid var(--color-border);
-    color: var(--color-text-primary);
-    text-decoration: none;
     transition: color 0.15s ease;
-  }
-
-  .overlay-panel__link--sub {
-    padding-left: 16px;
   }
 
   .overlay-panel__sections {
@@ -195,29 +167,15 @@
     align-items: baseline;
     gap: 8px;
     padding: 4px 0;
-    font-family: var(--font-family-sans);
     font-size: var(--font-size-body);
     line-height: 1.4;
     color: var(--color-text-secondary);
-    text-decoration: none;
     transition: color 0.15s ease;
   }
 
   .overlay-panel__sublink-marker {
     font-size: var(--font-size-x-small);
     opacity: 0.78;
-  }
-
-  .overlay-panel__sublink--active,
-  .overlay-panel__sublink:hover,
-  .overlay-panel__sublink:focus-visible {
-    color: var(--color-accent);
-  }
-
-  .overlay-panel__link--active,
-  .overlay-panel__link:hover,
-  .overlay-panel__link:focus-visible {
-    color: var(--color-accent);
   }
 
   .overlay-panel__social {
@@ -231,21 +189,21 @@
   }
 
   .overlay-panel__social-link {
-    font-family: var(--font-family-sans);
     font-size: var(--font-size-body);
     line-height: 1.4;
     color: var(--color-text-secondary);
-    text-decoration: none;
     transition: color 0.15s ease;
   }
 
+  .overlay-panel__link--active,
+  .overlay-panel__link:hover,
+  .overlay-panel__link:focus-visible,
+  .overlay-panel__sublink--active,
+  .overlay-panel__sublink:hover,
+  .overlay-panel__sublink:focus-visible,
   .overlay-panel__social-link:hover,
   .overlay-panel__social-link:focus-visible {
     color: var(--color-accent);
-  }
-
-  .overlay-panel__find {
-    display: block;
   }
 
   @media (min-width: 768px) {

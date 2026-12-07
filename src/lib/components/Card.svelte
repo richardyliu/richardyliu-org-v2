@@ -2,16 +2,6 @@
   import { reveal } from '$lib/actions/reveal.js';
 
   /**
-   * Cognition-styled architectural card: sharp 0px corners, `#e5e3e0` media well
-   * with `1px solid var(--color-border)` hairline border, `object-fit: contain`
-   * artwork, and metadata below.
-   *
-   * Supports two metadata layouts:
-   *   - `index` (e.g. `01`..`09` on `/building`): Cognition Team pattern — title
-   *     left + muted tabular index right on the first row, caption (`sub`) below.
-   *   - `meta` (e.g. `11.27.2026` on `/reading`): muted tabular date, title,
-   *     and author (`sub`) below.
-   *
    * @type {{
    *   href?: string | null,
    *   title: string,
@@ -21,7 +11,6 @@
    *   src?: string | null,
    *   alt?: string,
    *   ratio?: string,
-   *   fit?: 'cover' | 'contain',
    *   external?: boolean,
    *   eager?: boolean,
    *   compact?: boolean,
@@ -37,7 +26,6 @@
     src = null,
     alt = '',
     ratio = '1 / 1',
-    fit = 'contain',
     external = false,
     eager = false,
     compact = false,
@@ -58,7 +46,6 @@
     {#if src}
       <img
         class="card__image"
-        style:object-fit={fit}
         {src}
         {alt}
         loading={eager ? 'eager' : 'lazy'}
@@ -104,6 +91,7 @@
   .card__image {
     width: 100%;
     height: 100%;
+    object-fit: contain;
   }
 
   .card__media::after {

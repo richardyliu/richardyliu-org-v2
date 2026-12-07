@@ -38,7 +38,6 @@
             src={book.coverImage}
             alt={book.title}
             ratio="2 / 3"
-            fit="contain"
             eager={i < 4}
             delay={i * 40}
           />
@@ -69,7 +68,6 @@
               src={book.coverImage}
               alt={book.title}
               ratio="2 / 3"
-              fit="contain"
               compact
             />
           </li>

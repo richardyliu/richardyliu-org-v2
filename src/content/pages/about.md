@@ -31,7 +31,7 @@
   So: write plain markdown between the tags, and leave the tags alone.
 -->
 
-<RichTextModule id="now" half>
+<RichTextModule id="now">
 
 **About me and my past work:**
 
@@ -43,7 +43,7 @@
 
 </RichTextModule>
 
-<RichTextModule id="probing" half>
+<RichTextModule id="probing">
 
 **What I'm digging into:**
 

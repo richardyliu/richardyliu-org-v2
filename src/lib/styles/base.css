@@ -1,10 +1,7 @@
 @import './fonts.css';
 @import './tokens.css';
-@import './type.css';
-@import './layout.css';
-@import './buttons.css';
 
-/* --------------------------------------------------------------------- reset */
+/* ------------------------------------------------------------------- reset */
 *,
 *::before,
 *::after {
@@ -32,7 +29,6 @@ body {
   min-height: 100dvh;
 }
 
-/* The menu overlay and Find freeze page scroll when open. */
 body.is-locked {
   overflow: hidden;
 }
@@ -41,13 +37,9 @@ h1,
 h2,
 h3,
 h4,
-h5,
-h6,
 p,
 figure,
-blockquote,
-dl,
-dd {
+blockquote {
   margin: 0;
 }
 
@@ -59,18 +51,13 @@ ol {
 }
 
 img,
-picture,
-video,
-canvas,
 svg {
   display: block;
   max-width: 100%;
 }
 
 button,
-input,
-select,
-textarea {
+input {
   font: inherit;
   color: inherit;
 }
@@ -80,9 +67,144 @@ a {
   text-decoration: none;
 }
 
-/* Dotted Cognition prose link accent */
-a.link,
-.link {
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* -------------------------------------------------------------- typography */
+h1 {
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-h1);
+  line-height: var(--line-height-display);
+  letter-spacing: var(--tracking-display);
+  font-weight: 400;
+}
+
+.type-article-title {
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-article-title);
+  line-height: var(--line-height-article-title);
+  letter-spacing: var(--tracking-display);
+  font-weight: 400;
+}
+
+h2 {
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-h2);
+  line-height: var(--line-height-heading);
+  letter-spacing: var(--tracking-heading);
+  font-weight: 500;
+}
+
+h3,
+h4 {
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-h3);
+  line-height: var(--line-height-subheading);
+  letter-spacing: var(--tracking-heading);
+  font-weight: 500;
+}
+
+p,
+li {
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  letter-spacing: var(--tracking-body);
+  font-weight: 400;
+}
+
+.type-small {
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-small);
+  line-height: 1.4;
+  font-weight: 400;
+}
+
+code,
+pre {
+  font-family: var(--font-family-code);
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-body);
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: 'lnum', 'tnum';
+  font-weight: 400;
+}
+
+.type-nav {
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-nav);
+  line-height: var(--line-height-nav);
+  font-weight: 400;
+}
+
+.type-nav-mobile {
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-nav-mobile);
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  font-weight: 400;
+}
+
+.type-index {
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-index);
+  line-height: var(--line-height-index);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: 'lnum', 'tnum';
+}
+
+.type-tabular {
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: 'lnum', 'tnum';
+}
+
+/* ------------------------------------------------------------------ layout */
+.site-frame {
+  max-width: var(--layout-max-width);
+  width: 100%;
+  margin-inline: auto;
+  padding-inline: var(--container-padding);
+}
+
+.content-grid {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  column-gap: 0;
+}
+
+.site-main {
+  position: relative;
+  z-index: var(--z-index-base);
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  column-gap: 0;
+  align-content: start;
+  padding-top: calc(var(--header-height) + var(--page-margin-top));
+  padding-bottom: 64px;
+  min-width: 0;
+}
+
+@media (min-width: 768px) {
+  .content-grid {
+    grid-template-columns: repeat(15, minmax(0, 1fr));
+  }
+
+  .site-main {
+    grid-column: 4 / -1;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    padding-top: var(--spacing-section);
+    padding-bottom: 96px;
+  }
+}
+
+/* ------------------------------------------------------------------- links */
+.link,
+.prose a {
   text-decoration: underline;
   text-decoration-style: dotted;
   text-decoration-color: var(--color-accent-underline);
@@ -91,27 +213,74 @@ a.link,
   transition: color 0.15s ease, background-color 0.15s ease;
 }
 
-a.link:hover,
-a.link:focus-visible,
 .link:hover,
-.link:focus-visible {
+.link:focus-visible,
+.prose a:hover,
+.prose a:focus-visible {
   color: var(--color-accent);
   background: var(--color-accent-tint);
 }
 
-a.underline-hover:hover,
-a.underline-hover:focus-visible {
-  text-decoration: underline;
-  text-decoration-style: dotted;
-  text-decoration-color: var(--color-accent-underline);
-  text-underline-offset: 4px;
-  text-decoration-thickness: 1px;
-  color: var(--color-accent);
+/* ----------------------------------------------------------------- buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--btn-gap);
+  height: var(--btn-height);
+  padding: 0 var(--btn-padding-lg);
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-text-primary);
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-button);
+  font-weight: 400;
+  line-height: 1.25;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  overflow: clip;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    opacity 0.15s ease;
 }
 
-:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
+.btn--sm {
+  height: var(--btn-height-sm);
+  padding: 0 var(--btn-padding-sm);
+}
+
+.btn--high {
+  background: var(--color-button-bg);
+  color: var(--color-button-text);
+}
+
+.btn--high:hover,
+.btn--high:focus-visible {
+  opacity: 0.82;
+}
+
+.btn--low {
+  background: transparent;
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border-strong);
+}
+
+.btn--low:hover,
+.btn--low:focus-visible,
+.btn--medium:hover,
+.btn--medium:focus-visible {
+  background: var(--color-text-primary);
+  color: var(--color-background);
+}
+
+.btn--medium {
+  background: var(--color-surface-subtle);
+  color: var(--color-text-primary);
 }
 
 /* -------------------------------------------------------------- scrollbars */
@@ -138,7 +307,7 @@ a.underline-hover:focus-visible {
   background: var(--color-scrollbar-thumb-hover);
 }
 
-/* ----------------------------------------------------- no-JS & menu fallback */
+/* ----------------------------------------------------- no-JS menu fallback */
 .nojs-nav-toggle {
   position: absolute;
   opacity: 0;
@@ -147,25 +316,19 @@ a.underline-hover:focus-visible {
   height: 0;
 }
 
-html:not(.js) .js-only {
-  display: none !important;
-}
-
 .nojs-only {
   display: none;
+}
+
+html:not(.js) .js-only {
+  display: none !important;
 }
 
 html:not(.js) .nojs-only {
   display: inline-flex;
 }
 
-#nojs-nav-toggle:checked ~ * .overlay-backdrop,
-#nojs-nav-toggle:checked ~ .overlay-backdrop {
-  display: block;
-}
-
-#nojs-nav-toggle:checked ~ * .overlay-panel,
-#nojs-nav-toggle:checked ~ .overlay-panel {
+#nojs-nav-toggle:checked ~ * .overlay-panel {
   display: block;
 }
 
@@ -180,21 +343,6 @@ html:not(.js) .nojs-only {
 /* ------------------------------------------------------------------- prose */
 .prose > * + * {
   margin-top: var(--space-line-break);
-}
-
-.prose a {
-  text-decoration: underline;
-  text-decoration-style: dotted;
-  text-decoration-color: var(--color-accent-underline);
-  text-underline-offset: 4px;
-  text-decoration-thickness: 1px;
-  transition: color 0.15s ease, background-color 0.15s ease;
-}
-
-.prose a:hover,
-.prose a:focus-visible {
-  color: var(--color-accent);
-  background: var(--color-accent-tint);
 }
 
 .prose strong {
@@ -214,14 +362,17 @@ html:not(.js) .nojs-only {
 }
 
 .prose ol {
-  list-style: none;
   counter-reset: prose-ol;
+}
+
+.prose ol > li,
+.prose ul > li {
+  position: relative;
+  padding-left: var(--nav-marker-width);
 }
 
 .prose ol > li {
   counter-increment: prose-ol;
-  position: relative;
-  padding-left: var(--nav-marker-width);
 }
 
 .prose ol > li::before {
@@ -229,7 +380,6 @@ html:not(.js) .nojs-only {
   position: absolute;
   left: 0;
   top: 0;
-  font-family: var(--font-family-sans);
   font-size: var(--font-size-small);
   line-height: 1.75;
   font-variant-numeric: tabular-nums lining-nums;
@@ -237,23 +387,17 @@ html:not(.js) .nojs-only {
   color: var(--color-text-secondary);
 }
 
-.prose ol > li + li,
-.prose ul > li + li {
-  margin-top: var(--space-line-break);
-}
-
-.prose ul > li {
-  position: relative;
-  padding-left: var(--nav-marker-width);
-}
-
 .prose ul > li::before {
   content: '—';
   position: absolute;
   left: 0;
-  font-family: var(--font-family-sans);
   font-size: var(--font-size-small);
   color: var(--color-text-secondary);
+}
+
+.prose ol > li + li,
+.prose ul > li + li {
+  margin-top: var(--space-line-break);
 }
 
 .prose hr {
@@ -274,28 +418,13 @@ html:not(.js) .nojs-only {
 
 .prose h2,
 .prose h3 {
-  font-family: var(--font-family-sans);
-  line-height: var(--line-height-heading);
-  letter-spacing: var(--tracking-heading);
-  font-weight: 500;
   text-wrap: balance;
 }
 
-.prose h2 {
-  font-size: var(--font-size-h2);
-}
-
-.prose h3 {
-  font-size: var(--font-size-h3);
-  line-height: var(--line-height-subheading);
-}
-
 .prose h4 {
-  font-family: var(--font-family-sans);
   font-size: var(--font-size-small);
   line-height: 1.4;
   letter-spacing: 0.04em;
-  font-weight: 500;
   text-transform: uppercase;
   color: var(--color-text-secondary);
 }
@@ -324,8 +453,6 @@ html:not(.js) .nojs-only {
 .prose code {
   font-family: var(--font-family-code);
   font-size: 0.88em;
-  font-variant-numeric: tabular-nums lining-nums;
-  font-feature-settings: 'lnum', 'tnum';
   background: rgba(23, 25, 32, 0.06);
   padding: 0.08em 0.32em;
   border-radius: 0;
@@ -356,10 +483,8 @@ html:not(.js) .nojs-only {
   max-width: 100%;
   overflow-x: auto;
   border-collapse: collapse;
-  font-family: var(--font-family-sans);
   font-size: var(--font-size-small);
   line-height: 1.45;
-  letter-spacing: 0;
   font-variant-numeric: tabular-nums lining-nums;
   font-feature-settings: 'lnum', 'tnum';
 }
@@ -386,23 +511,11 @@ html:not(.js) .nojs-only {
 
 .prose .equation {
   margin: var(--space-4) 0;
-  font-family: var(--font-family-sans);
-  font-size: var(--font-size-body);
-  line-height: 1.6;
-  letter-spacing: 0;
-  font-variant-numeric: tabular-nums lining-nums;
-  font-feature-settings: 'lnum', 'tnum';
   padding: 10px 16px;
   border-left: 2px solid var(--color-border-strong);
   overflow-x: auto;
-}
-
-.prose .equation + .equation-label {
-  margin-top: var(--space-1);
-  padding-left: var(--space-3);
-  font-family: var(--font-family-sans);
-  font-size: var(--font-size-small);
-  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: 'lnum', 'tnum';
 }
 
 .prose figure {
@@ -412,25 +525,22 @@ html:not(.js) .nojs-only {
 .prose .research-figure__frame {
   background: transparent;
   border: 0;
-  border-radius: 0;
   padding: 0;
 }
 
 .prose img {
-  display: block;
   width: 100%;
   height: auto;
 }
 
 .prose figcaption {
   margin-top: 10px;
-  font-family: var(--font-family-sans);
   font-size: var(--font-size-small);
   line-height: 1.45;
   color: var(--color-text-secondary);
 }
 
-/* --------------------------------------------------------- scroll reveal */
+/* ----------------------------------------------------------- scroll reveal */
 [data-reveal] {
   opacity: 0;
   transform: translateY(12px);

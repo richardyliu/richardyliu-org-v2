@@ -3,10 +3,8 @@
   import BrandMark from './BrandMark.svelte';
   import FindTrigger from './FindTrigger.svelte';
   import { ui } from '$lib/state/ui.svelte.js';
-  import { NAV, LEGAL_ROWS } from '$lib/site.js';
+  import { NAV, SOCIAL_LINKS } from '$lib/site.js';
   import { nextPinState } from '$lib/header-pin.js';
-
-  const SOCIAL_LINKS = LEGAL_ROWS.flat();
 
   let currentTop = $derived('/' + (page.url.pathname.split('/').filter(Boolean)[0] ?? ''));
   let normalizedPath = $derived(
@@ -50,7 +48,7 @@
 >
   <div class="header__sidebar">
     <a href="/" class="header__brand" aria-label="Richard Liu — home">
-      <BrandMark variant="full" />
+      <BrandMark />
     </a>
 
     <nav class="header__nav" aria-label="Primary">
@@ -118,8 +116,8 @@
         <a
           href={link.href}
           class="header__social-link"
-          target={link.external ? '_blank' : undefined}
-          rel={link.external ? 'noreferrer noopener' : undefined}
+          target="_blank"
+          rel="noreferrer noopener"
         >
           {link.label}
         </a>

@@ -19,7 +19,7 @@
 </script>
 
 <ContentPage title="Building" sections={SECTIONS}>
-  <RichTextModule id="overview" index="01" half>
+  <RichTextModule id="overview" index="01">
     <p>
       Things I've built, mostly machines: three seasons of competition robots with
       <a href="https://www.thebluealliance.com/team/6353" target="_blank" rel="noreferrer noopener"
@@ -49,7 +49,6 @@
             src={build.image}
             alt={build.alt}
             ratio="4 / 3"
-            fit="contain"
             eager={i < 3}
             delay={(i % 3) * 60}
           />
