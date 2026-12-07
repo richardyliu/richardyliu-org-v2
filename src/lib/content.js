@@ -14,9 +14,27 @@ import builds from '$content/builds.json';
 
 /** @typedef {{ title: string, author: string, date: string, coverImage: string, slug: string, hasNotes: boolean }} ShelfEntry */
 /** @typedef {{ title: string, date: string, slug: string }} Article */
+/**
+ * @typedef {{
+ *   slug: string,
+ *   title: string,
+ *   author: string,
+ *   date: string,
+ *   summary: string,
+ *   repo?: string,
+ *   sections: { id: string, label: string }[]
+ * }} ResearchPost
+ */
 
 /** Markdown bodies for the shelf entries that have notes. Lazy — see above. */
 const readingNotes = import.meta.glob('/src/content/reading/*.md');
+
+/** Research posts: eager frontmatter metadata for /research, lazy bodies for /research/[slug]. */
+const researchMeta = import.meta.glob('/src/content/research/*.md', {
+  eager: true,
+  import: 'metadata'
+});
+const researchPosts = import.meta.glob('/src/content/research/*.md');
 
 /**
  * The hand-composed pages (/about). Loaded through a glob rather than imported
@@ -41,6 +59,16 @@ export function monoDate(/** @type {string} */ date) {
   if (Number.isNaN(d.getTime())) return date;
   const pad = (/** @type {number} */ n) => String(n).padStart(2, '0');
   return `${pad(d.getMonth() + 1)}.${pad(d.getDate())}.${d.getFullYear()}`;
+}
+
+/** `2026-12-06` -> `2026.12.06`, Cognition's blog/research date format. */
+export function isoDotDate(/** @type {string} */ date) {
+  const m = String(date).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) return `${m[1]}.${m[2]}.${m[3]}`;
+  const d = new Date(date);
+  if (Number.isNaN(d.getTime())) return date;
+  const pad = (/** @type {number} */ n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())}`;
 }
 
 /** Last path segment of a `/reading/<slug>` style slug. */
@@ -143,4 +171,37 @@ export function getInvestments() {
   )
     .slice()
     .sort((a, b) => b.year - a.year || a.name.localeCompare(b.name));
+}
+
+/** @returns {ResearchPost[]} newest first */
+export function getResearchPosts() {
+  return Object.entries(researchMeta)
+    .map(([file, raw]) => {
+      const slug = file.split('/').pop()?.replace(/\.md$/, '') ?? '';
+      const meta = /** @type {Partial<ResearchPost>} */ (raw ?? {});
+      return {
+        slug,
+        title: meta.title ?? slug,
+        author: meta.author ?? 'Richard Liu',
+        date: meta.date ?? '',
+        summary: meta.summary ?? '',
+        repo: meta.repo,
+        sections: Array.isArray(meta.sections) ? meta.sections : []
+      };
+    })
+    .sort((a, b) => toTime(b.date) - toTime(a.date) || a.title.localeCompare(b.title));
+}
+
+export function getResearchPost(/** @type {string} */ slug) {
+  return getResearchPosts().find((p) => p.slug === slug);
+}
+
+export async function loadResearchPost(/** @type {string} */ slug) {
+  const key = `/src/content/research/${slug}.md`;
+  const loader = researchPosts[key];
+  if (!loader) return null;
+  const mod = /** @type {{ default: import('svelte').Component, metadata?: Partial<ResearchPost> }} */ (
+    await loader()
+  );
+  return mod;
 }

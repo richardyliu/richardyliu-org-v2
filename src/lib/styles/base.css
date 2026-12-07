@@ -300,6 +300,11 @@ html:not(.js) .nojs-only {
   color: var(--color-text-secondary);
 }
 
+.prose h2[id],
+.prose h3[id] {
+  scroll-margin-top: calc(var(--header-height) + var(--space-4));
+}
+
 .prose > h2 {
   margin-top: var(--space-6);
 }
@@ -316,15 +321,44 @@ html:not(.js) .nojs-only {
   margin-top: var(--space-5);
 }
 
+.prose code {
+  font-family: var(--font-family-code);
+  font-size: 0.88em;
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: 'lnum', 'tnum';
+  background: rgba(23, 25, 32, 0.06);
+  padding: 0.08em 0.32em;
+  border-radius: 0;
+}
+
+.prose pre {
+  margin: var(--space-4) 0;
+  padding: 16px 18px;
+  background: rgba(23, 25, 32, 0.045);
+  border: 1px solid var(--color-border);
+  border-radius: 0;
+  overflow-x: auto;
+  font-family: var(--font-family-code);
+  font-size: var(--font-size-small);
+  line-height: 1.55;
+  tab-size: 4;
+}
+
+.prose pre code {
+  background: transparent;
+  padding: 0;
+  font-size: inherit;
+}
+
 .prose table {
   display: block;
-  width: max-content;
+  width: 100%;
   max-width: 100%;
   overflow-x: auto;
   border-collapse: collapse;
   font-family: var(--font-family-sans);
   font-size: var(--font-size-small);
-  line-height: 1.4;
+  line-height: 1.45;
   letter-spacing: 0;
   font-variant-numeric: tabular-nums lining-nums;
   font-feature-settings: 'lnum', 'tnum';
@@ -335,7 +369,7 @@ html:not(.js) .nojs-only {
   text-align: left;
   vertical-align: top;
   font-weight: 400;
-  padding: var(--space-2) var(--space-3) var(--space-2) 0;
+  padding: 10px 16px 10px 0;
   border-bottom: 1px solid var(--color-border);
 }
 
@@ -343,6 +377,7 @@ html:not(.js) .nojs-only {
   font-weight: 500;
   color: var(--color-text-secondary);
   border-bottom-color: var(--color-border-strong);
+  white-space: nowrap;
 }
 
 .prose tbody tr:last-child td {
@@ -350,14 +385,16 @@ html:not(.js) .nojs-only {
 }
 
 .prose .equation {
+  margin: var(--space-4) 0;
   font-family: var(--font-family-sans);
-  font-size: var(--font-size-small);
-  line-height: 1.5;
+  font-size: var(--font-size-body);
+  line-height: 1.6;
   letter-spacing: 0;
   font-variant-numeric: tabular-nums lining-nums;
   font-feature-settings: 'lnum', 'tnum';
-  padding-left: var(--space-3);
-  border-left: 1px solid var(--color-border);
+  padding: 10px 16px;
+  border-left: 2px solid var(--color-border-strong);
+  overflow-x: auto;
 }
 
 .prose .equation + .equation-label {
@@ -369,7 +406,14 @@ html:not(.js) .nojs-only {
 }
 
 .prose figure {
-  margin: 0;
+  margin: var(--space-5) 0;
+}
+
+.prose .research-figure__frame {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
 }
 
 .prose img {
@@ -379,10 +423,10 @@ html:not(.js) .nojs-only {
 }
 
 .prose figcaption {
-  margin-top: var(--space-2);
+  margin-top: 10px;
   font-family: var(--font-family-sans);
   font-size: var(--font-size-small);
-  line-height: 1.4;
+  line-height: 1.45;
   color: var(--color-text-secondary);
 }
 

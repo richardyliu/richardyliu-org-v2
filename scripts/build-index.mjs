@@ -69,6 +69,7 @@ const push = (title, path, kind, text = '') =>
 // ------------------------------------------------------------------ static
 const STATIC_PAGES = [
   { title: 'Richard Liu', path: '/', kind: 'page', text: 'home landing frontier robotics deep tech investing agents' },
+  { title: 'Research', path: '/research', kind: 'page', text: 'research blog technical writeups papers systems search rust floe' },
   { title: 'Building', path: '/building', kind: 'page', text: 'robots hardware rover competition robotics industrial inventory arm intake shooter elevator' },
   { title: 'Reading', path: '/reading', kind: 'page', text: 'shelf books read notes articles essays' },
   { title: 'Investing', path: '/investing', kind: 'page', text: 'investments portfolio companies' },
@@ -85,6 +86,20 @@ const aboutFile = join(content, 'pages', 'about.md');
 if (existsSync(aboutFile)) {
   const aboutText = toPlain(splitFrontmatter(readFileSync(aboutFile, 'utf8'))[1]);
   if (aboutText) push('About', '/', 'page', aboutText);
+}
+
+// ---------------------------------------------------------------- research
+const researchDir = join(content, 'research');
+if (existsSync(researchDir)) {
+  for (const file of readdirSync(researchDir).filter((f) => f.endsWith('.md')).sort()) {
+    const slug = file.replace(/\.md$/, '');
+    const raw = readFileSync(join(researchDir, file), 'utf8');
+    const [fmText, body] = splitFrontmatter(raw);
+    const fm = parseFrontmatter(fmText);
+    const title = fm.title || slug;
+    const summary = fm.summary || '';
+    push(title, `/research/${slug}`, 'research', `${summary} ${toPlain(body)}`.trim());
+  }
 }
 
 // ----------------------------------------------------------------- reading

@@ -55,10 +55,14 @@
 
     <nav class="header__nav" aria-label="Primary">
       {#each NAV as item (item.href)}
-        {@const itemSections = ui.sectionsFor(item.href)}
         {@const isCurrent = currentTop === item.href}
+        {@const isNestedWithSections =
+          isCurrent && normalizedPath !== item.href && activeSections.length > 0}
+        {@const itemSections = isNestedWithSections ? activeSections : ui.sectionsFor(item.href)}
+        {@const sectionBaseHref = isNestedWithSections ? normalizedPath : item.href}
         {@const hasSubmenu = itemSections.length > 0}
-        {@const isExpanded = isCurrent && normalizedPath === item.href && hasSubmenu && ui.submenuExpanded}
+        {@const isExpanded =
+          isCurrent && (normalizedPath === item.href || isNestedWithSections) && hasSubmenu && ui.submenuExpanded}
         <div class="header__nav-group">
           <a
             href={item.href}
@@ -85,10 +89,10 @@
                       <a
                         class="header__sublink"
                         class:header__sublink--active={isCurrent && activeSection === section.id}
-                        href={`${item.href}#${section.id}`}
+                        href={`${sectionBaseHref}#${section.id}`}
                         tabindex={isExpanded ? 0 : -1}
                         onclick={(e) => {
-                          if (normalizedPath === item.href) {
+                          if (normalizedPath === sectionBaseHref) {
                             e.preventDefault();
                             ui.jumpToSection(section.id);
                           }
@@ -246,6 +250,8 @@
       right: auto;
       height: auto;
       min-height: 0;
+      max-height: calc(100dvh - 160px);
+      overflow-y: auto;
       padding-inline: 0;
       background: transparent;
       display: block;

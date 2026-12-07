@@ -66,13 +66,13 @@
             <span>{sub.label}</span>
           </a>
         {/each}
-      {:else if currentTop === item.href && normalizedPath === item.href && activeSections.length > 0}
+      {:else if currentTop === item.href && activeSections.length > 0}
         <div class="overlay-panel__sections">
           {#each activeSections as section, i (section.id)}
             <a
               class="overlay-panel__sublink"
               class:overlay-panel__sublink--active={activeSection === section.id}
-              href={`#${section.id}`}
+              href={`${normalizedPath}#${section.id}`}
               onclick={(e) => {
                 e.preventDefault();
                 ui.closeMenu();

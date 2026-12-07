@@ -38,6 +38,7 @@ export const SOCIAL = {
 /** @type {NavItem[]} */
 export const NAV = [
   { label: 'About', href: '/' },
+  { label: 'Research', href: '/research' },
   { label: 'Building', href: '/building' },
   { label: 'Reading', href: '/reading' },
   { label: 'Investing', href: '/investing' }

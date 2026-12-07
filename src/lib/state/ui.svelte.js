@@ -22,6 +22,7 @@ const DEFAULT_SECTIONS = {
     { id: 'now', label: 'About' },
     { id: 'probing', label: 'Interests' }
   ],
+  '/research': [{ id: 'posts', label: 'Posts' }],
   '/building': [
     { id: 'overview', label: 'Overview' },
     { id: 'builds', label: 'Builds' }
