@@ -1,47 +1,72 @@
 <script>
+  import { SITE_NAME } from '$lib/site.js';
+
   /**
-   * The identity, in two forms. The reference ships its wordmark as an SVG path
-   * so it is immune to font loading; ours is live text instead, because the
-   * serif is a substitute and a traced outline of it would just be a worse copy
-   * of the same font. The seal is drawn: a filled square with the character
-   * reversed out, which is what a 印章 actually looks like, and it holds up at
-   * 26px where a thin-stroked glyph would not.
+   * Site identity mark: sharp 20x20 architectural seal (`劉`) + wordmark in
+   * unified KP Duo Sans Medium (`15px`).
    *
-   * @type {{ variant?: 'word' | 'seal', size?: number }}
+   * @type {{ variant?: 'full' | 'word' | 'seal', size?: number, label?: string }}
    */
-  let { variant = 'word', size = 26 } = $props();
+  let { variant = 'full', size = 20, label = SITE_NAME } = $props();
 </script>
 
 {#if variant === 'seal'}
   <svg
     width={size}
     height={size}
-    viewBox="0 0 26 26"
+    viewBox="0 0 20 20"
     role="img"
-    aria-label="Richard Liu"
+    aria-label={label}
     class="seal"
   >
-    <rect x="0.5" y="0.5" width="25" height="25" rx="1.5" fill="currentColor" />
+    <rect x="0" y="0" width="20" height="20" rx="0" fill="currentColor" />
     <text
-      x="13"
-      y="13"
+      x="10"
+      y="10.25"
       text-anchor="middle"
       dominant-baseline="central"
-      font-size="17"
+      font-size="12.5"
       class="seal__glyph">劉</text
     >
   </svg>
+{:else if variant === 'word'}
+  <span class="wordmark">{label}</span>
 {:else}
-  <span class="wordmark">Richard Liu</span>
+  <span class="brand-mark">
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      aria-hidden="true"
+      class="seal"
+    >
+      <rect x="0" y="0" width="20" height="20" rx="0" fill="currentColor" />
+      <text
+        x="10"
+        y="10.25"
+        text-anchor="middle"
+        dominant-baseline="central"
+        font-size="12.5"
+        class="seal__glyph">劉</text
+      >
+    </svg>
+    <span class="wordmark">{label}</span>
+  </span>
 {/if}
 
 <style>
-  /* Size, leading and tracking all come from --brand-* tokens, which the
-     breadcrumb beside it uses too. Sharing them is what keeps the two line
-     boxes identical, and therefore their baselines on the same line. */
+  .brand-mark {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: inherit;
+    min-width: 0;
+  }
+
   .wordmark {
-    font-family: var(--font-family-serif);
+    font-family: var(--font-family-sans);
     font-size: var(--brand-font-size);
+    font-weight: 500;
     line-height: 1;
     letter-spacing: -0.02em;
     white-space: nowrap;
@@ -49,13 +74,12 @@
 
   .seal {
     display: block;
+    flex-shrink: 0;
   }
 
-  /* The reversed character has to come from the surface colour, not white, or
-     it disappears when the seal is used inside a dark subtree. */
   .seal__glyph {
-    fill: var(--color-surface-default);
-    font-family: 'Songti SC', 'Source Han Serif SC', 'Noto Serif CJK SC', serif;
-    font-weight: 400;
+    fill: var(--color-background);
+    font-family: var(--font-family-sans);
+    font-weight: 500;
   }
 </style>

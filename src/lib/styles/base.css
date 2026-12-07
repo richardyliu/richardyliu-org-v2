@@ -13,28 +13,26 @@
 
 html {
   -webkit-text-size-adjust: 100%;
-  /* Anchor jumps land below the fixed header rather than under it. */
   scroll-padding-top: var(--header-height);
 }
 
 body {
   margin: 0;
-  background: var(--color-surface-default);
-  color: var(--color-text-default);
-  font-family: var(--font-family-serif);
-  font-size: var(--type-body-size);
-  line-height: var(--type-body-line-height);
+  background: var(--color-background);
+  color: var(--color-text-primary);
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  font-weight: 400;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  /* A column at least one viewport tall, so `.page-content` can grow and keep
-     the footer at the bottom of short pages. */
   display: flex;
   flex-direction: column;
   min-height: 100vh;
   min-height: 100dvh;
 }
 
-/* The menu overlay and Find both freeze the page behind them. */
+/* The menu overlay and Find freeze page scroll when open. */
 body.is-locked {
   overflow: hidden;
 }
@@ -82,25 +80,37 @@ a {
   text-decoration: none;
 }
 
-/* One underline treatment for the whole site: 1px, offset so descenders in the
-   serif clear it. Applied on hover rather than at rest, which is why body copy
-   reads as unbroken prose until you point at it. */
+/* Dotted Cognition prose link accent */
 a.link,
 .link {
   text-decoration: underline;
+  text-decoration-style: dotted;
+  text-decoration-color: var(--color-accent-underline);
+  text-underline-offset: 4px;
   text-decoration-thickness: 1px;
-  text-underline-offset: 0.18em;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+a.link:hover,
+a.link:focus-visible,
+.link:hover,
+.link:focus-visible {
+  color: var(--color-accent);
+  background: var(--color-accent-tint);
 }
 
 a.underline-hover:hover,
 a.underline-hover:focus-visible {
   text-decoration: underline;
+  text-decoration-style: dotted;
+  text-decoration-color: var(--color-accent-underline);
+  text-underline-offset: 4px;
   text-decoration-thickness: 1px;
-  text-underline-offset: 0.18em;
+  color: var(--color-accent);
 }
 
 :focus-visible {
-  outline: 2px solid var(--color-focus-outline);
+  outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
 
@@ -128,21 +138,79 @@ a.underline-hover:focus-visible {
   background: var(--color-scrollbar-thumb-hover);
 }
 
+/* ----------------------------------------------------- no-JS & menu fallback */
+.nojs-nav-toggle {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+  width: 0;
+  height: 0;
+}
+
+html:not(.js) .js-only {
+  display: none !important;
+}
+
+.nojs-only {
+  display: none;
+}
+
+html:not(.js) .nojs-only {
+  display: inline-flex;
+}
+
+#nojs-nav-toggle:checked ~ * .overlay-backdrop,
+#nojs-nav-toggle:checked ~ .overlay-backdrop {
+  display: block;
+}
+
+#nojs-nav-toggle:checked ~ * .overlay-panel,
+#nojs-nav-toggle:checked ~ .overlay-panel {
+  display: block;
+}
+
+#nojs-nav-toggle:checked ~ * .header__nojs-menu-label--open {
+  display: none;
+}
+
+#nojs-nav-toggle:checked ~ * .header__nojs-menu-label--close {
+  display: inline;
+}
+
 /* ------------------------------------------------------------------- prose */
-/* Applied to rendered markdown. Paragraph spacing is a line-break token, not a
-   multiple of the font size, so prose and the mono rail share a vertical grid. */
 .prose > * + * {
   margin-top: var(--space-line-break);
 }
 
 .prose a {
   text-decoration: underline;
+  text-decoration-style: dotted;
+  text-decoration-color: var(--color-accent-underline);
+  text-underline-offset: 4px;
   text-decoration-thickness: 1px;
-  text-underline-offset: 0.18em;
+  transition: color 0.15s ease, background-color 0.15s ease;
 }
 
-.prose a:hover {
-  color: var(--color-link-default);
+.prose a:hover,
+.prose a:focus-visible {
+  color: var(--color-accent);
+  background: var(--color-accent-tint);
+}
+
+.prose strong {
+  font-weight: 600;
+  font-style: normal;
+}
+
+.prose em {
+  font-weight: 400;
+  font-style: italic;
+}
+
+.prose strong em,
+.prose em strong {
+  font-weight: 700;
+  font-style: italic;
 }
 
 .prose ol {
@@ -150,8 +218,6 @@ a.underline-hover:focus-visible {
   counter-reset: prose-ol;
 }
 
-/* Counters are rendered as bracketed mono markers to match the site's other
-   enumerations ([1] in the sidebar, [1]…[5] on the landing page). */
 .prose ol > li {
   counter-increment: prose-ol;
   position: relative;
@@ -162,12 +228,13 @@ a.underline-hover:focus-visible {
   content: '[' counter(prose-ol) ']';
   position: absolute;
   left: 0;
-  top: 0.15em;
-  font-family: var(--font-family-mono);
-  font-size: var(--type-mono-default-size);
-  letter-spacing: var(--type-mono-default-letter-spacing);
+  top: 0;
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-small);
+  line-height: 1.75;
+  font-variant-numeric: tabular-nums lining-nums;
   font-feature-settings: 'lnum', 'tnum';
-  color: var(--color-text-default);
+  color: var(--color-text-secondary);
 }
 
 .prose ol > li + li,
@@ -184,103 +251,82 @@ a.underline-hover:focus-visible {
   content: '—';
   position: absolute;
   left: 0;
-  font-family: var(--font-family-mono);
-  font-size: var(--type-mono-default-size);
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-small);
+  color: var(--color-text-secondary);
 }
 
 .prose hr {
   border: 0;
-  border-top: 1px solid var(--color-divider);
+  border-top: 1px solid var(--color-border);
   margin-block: var(--space-5);
 }
 
 .prose blockquote {
   padding-left: var(--space-3);
-  border-left: 1px solid var(--color-divider);
-  color: var(--color-text-muted);
+  border-left: 1px solid var(--color-border-strong);
+  color: var(--color-text-secondary);
 }
 
-/* `.prose > * + *` only reaches the top level, so a blockquote holding more than
-   one block — an intro line and then a list, which is most of them in a long
-   piece — would otherwise close up. */
 .prose blockquote > * + * {
   margin-top: var(--space-line-break);
 }
 
-.prose strong {
-  font-weight: 400;
-  font-style: italic;
-}
-
-/* Headings inside rendered markdown. Long-form pieces carry three levels; the
-   two serif sizes were already in the token set (`article-headline`,
-   `article-sub-headline`) and had no consumer until now. The fourth level drops
-   into the mono face rather than a fourth serif size — the same move the rest
-   of the site makes, where anything acting as a label is mono and anything
-   acting as prose is serif. */
 .prose h2,
 .prose h3 {
-  font-family: var(--font-family-serif);
-  line-height: var(--line-height-tight);
-  letter-spacing: -0.03em;
-  font-weight: 400;
+  font-family: var(--font-family-sans);
+  line-height: var(--line-height-heading);
+  letter-spacing: var(--tracking-heading);
+  font-weight: 500;
   text-wrap: balance;
 }
 
 .prose h2 {
-  font-size: var(--font-size-article-headline);
+  font-size: var(--font-size-h2);
 }
 
 .prose h3 {
-  font-size: var(--font-size-article-sub-headline);
+  font-size: var(--font-size-h3);
+  line-height: var(--line-height-subheading);
 }
 
 .prose h4 {
-  font-family: var(--font-family-mono);
-  font-size: var(--type-mono-default-size);
-  line-height: var(--type-mono-default-line-height);
-  letter-spacing: var(--type-mono-default-letter-spacing);
-  font-weight: 400;
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-small);
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  font-weight: 500;
   text-transform: uppercase;
-  color: var(--color-text-default);
+  color: var(--color-text-secondary);
 }
 
-/* Headings need more air above than the flow gives them, and less below, so a
-   heading reads as attached to what follows rather than floating between two
-   blocks. `* + *` above already set a top margin; these override it. */
 .prose > h2 {
-  margin-top: var(--space-7);
-}
-
-.prose > h3 {
   margin-top: var(--space-6);
 }
 
-.prose > h4 {
+.prose > h3 {
   margin-top: var(--space-5);
 }
 
-/* An `hr` immediately before a heading is the section break the markdown
-   already draws; the heading's own top margin would double it. */
+.prose > h4 {
+  margin-top: var(--space-4);
+}
+
 .prose hr + h2 {
   margin-top: var(--space-5);
 }
 
-/* Tables are data, so they take the mono face and hairline rules rather than a
-   fill. `display: block` is what makes the horizontal scroll possible without a
-   wrapper element — markdown gives us a bare `<table>` and nothing to wrap it
-   in — and `max-width` keeps it from pushing the prose column wider than the
-   grid allows. */
 .prose table {
   display: block;
   width: max-content;
   max-width: 100%;
   overflow-x: auto;
   border-collapse: collapse;
-  font-family: var(--font-family-mono);
-  font-size: var(--type-mono-default-size);
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-small);
   line-height: 1.4;
   letter-spacing: 0;
+  font-variant-numeric: tabular-nums lining-nums;
   font-feature-settings: 'lnum', 'tnum';
 }
 
@@ -290,43 +336,38 @@ a.underline-hover:focus-visible {
   vertical-align: top;
   font-weight: 400;
   padding: var(--space-2) var(--space-3) var(--space-2) 0;
-  border-bottom: 1px solid var(--color-divider);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .prose thead th {
-  color: var(--color-text-muted);
-  border-bottom-color: var(--color-border-default);
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  border-bottom-color: var(--color-border-strong);
 }
 
 .prose tbody tr:last-child td {
   border-bottom: 0;
 }
 
-/* Display equations. The site has no math renderer and does not need one for
-   this: the equations are simple enough to set in Unicode, and the mono face is
-   already what everything numeric on the site is set in. */
 .prose .equation {
-  font-family: var(--font-family-mono);
-  font-size: var(--type-mono-default-size);
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-small);
   line-height: 1.5;
   letter-spacing: 0;
+  font-variant-numeric: tabular-nums lining-nums;
   font-feature-settings: 'lnum', 'tnum';
   padding-left: var(--space-3);
-  border-left: 1px solid var(--color-divider);
+  border-left: 1px solid var(--color-border);
 }
 
-/* A caption line directly under an equation, naming the reaction it describes. */
 .prose .equation + .equation-label {
   margin-top: var(--space-1);
   padding-left: var(--space-3);
-  font-family: var(--font-family-mono);
-  font-size: var(--type-semi-mono-small-size);
-  color: var(--color-text-muted);
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-small);
+  color: var(--color-text-secondary);
 }
 
-/* Figures sit at the width of the prose column. The caption carries the credit
-   line, which for a licensed photograph is not decoration — it is the licence
-   term. */
 .prose figure {
   margin: 0;
 }
@@ -339,25 +380,17 @@ a.underline-hover:focus-visible {
 
 .prose figcaption {
   margin-top: var(--space-2);
-  font-family: var(--font-family-mono);
-  font-size: var(--type-semi-mono-small-size);
-  line-height: var(--type-semi-mono-small-line-height);
-  color: var(--color-text-muted);
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-small);
+  line-height: 1.4;
+  color: var(--color-text-secondary);
 }
 
 /* --------------------------------------------------------- scroll reveal */
-/* The hidden state ships in markup; the `reveal` action only ever flips it to
-   'shown'. Both the no-JS and reduced-motion paths land on the final state, so
-   content is never left stranded behind an effect that cannot run. */
 [data-reveal] {
   opacity: 0;
   transform: translateY(12px);
   transition: opacity 0.6s var(--ease-emphasized), transform 0.6s var(--ease-emphasized);
-  /* Failsafe. `html:not(.js)` covers scripting being *off*, but not scripting
-     that loaded and then broke — a chunk that 404s, a bundle that throws before
-     hydration. In that case nothing would ever set the attribute and the page
-     would sit there permanently blank. This forces every element visible after
-     2.5s no matter what, so a JS failure costs an animation, not the content. */
   animation: reveal-failsafe 1ms linear 2.5s forwards;
 }
 
@@ -369,15 +402,11 @@ a.underline-hover:focus-visible {
 }
 
 [data-reveal='shown'] {
-  /* Hand control back to the transition; otherwise the failsafe would still
-     fire at 2.5s and re-run the move on an element already in place. */
   animation: none;
   opacity: 1;
   transform: none;
 }
 
-/* No scripting means nothing will ever flip the attribute, so the hidden state
-   must not apply at all. `html.js` is set by the inline script in app.html. */
 html:not(.js) [data-reveal] {
   opacity: 1;
   transform: none;

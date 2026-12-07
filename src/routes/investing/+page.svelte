@@ -8,21 +8,21 @@
   const slugify = (/** @type {string} */ s) =>
     s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
-  const SECTIONS = [
-    { id: 'companies', label: 'Companies' }
-  ];
+  const SECTIONS = [{ id: 'companies', label: 'Companies' }];
 </script>
 
-<ContentPage sections={SECTIONS}>
-  <section class="layout-grid" id="companies">
-    <h2 class="section-heading type-serif-body">
-      Companies <span class="section-count type-semi-mono-small"
-        >[{data.investments.length}]</span
-      >
-    </h2>
+<ContentPage title="Investing" sections={SECTIONS}>
+  <section class="investing-section" id="companies">
+    <span class="investing-section__index type-index" aria-hidden="true">01</span>
 
-    <!-- Rows, not cards: portfolio names carry no artwork, and a grid of empty
-         media blocks would be a list pretending to be a gallery. -->
+    <div class="section-bar">
+      <h2 class="section-bar__heading">
+        Companies <span class="investing-section__count type-tabular"
+          >[{data.investments.length}]</span
+        >
+      </h2>
+    </div>
+
     <ul class="portfolio">
       {#each data.investments as inv, i (inv.name)}
         <li
@@ -31,21 +31,18 @@
           data-reveal=""
           use:reveal={{ delay: i * 50 }}
         >
-          <span class="portfolio__year type-semi-mono-small">{inv.year}</span>
-          <span class="portfolio__name type-serif-body">
+          <span class="portfolio__year type-tabular">{inv.year}</span>
+          <span class="portfolio__name">
             {#if inv.url}
-              <a
-                class="portfolio__link"
-                href={inv.url}
-                target="_blank"
-                rel="noreferrer noopener">{inv.name}</a
+              <a class="link" href={inv.url} target="_blank" rel="noreferrer noopener"
+                >{inv.name}</a
               >
             {:else}
               {inv.name}
             {/if}
           </span>
-          <span class="portfolio__desc type-serif-body">{inv.description}</span>
-          <span class="portfolio__via type-semi-mono-small">{inv.via}</span>
+          <span class="portfolio__desc">{inv.description}</span>
+          <span class="portfolio__via type-tabular">{inv.via}</span>
         </li>
       {/each}
     </ul>
@@ -53,15 +50,34 @@
 </ContentPage>
 
 <style>
-  .section-heading {
-    grid-column: 1 / -1;
-    color: var(--color-text-muted);
-    margin-bottom: var(--space-3);
+  .investing-section {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    column-gap: 0;
+    align-items: start;
+    scroll-margin-top: calc(var(--header-height) + var(--space-3));
   }
 
-  .section-count {
-    color: var(--color-text-muted);
-    font-feature-settings: 'lnum', 'tnum';
+  .investing-section__index {
+    grid-column: 1 / -1;
+    color: var(--color-text-secondary);
+    margin-bottom: var(--space-2);
+  }
+
+  .section-bar {
+    grid-column: 1 / -1;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .section-bar__heading {
+    margin: 0;
+    color: var(--color-text-primary);
+  }
+
+  .investing-section__count {
+    color: var(--color-text-secondary);
+    font-weight: 400;
   }
 
   .portfolio {
@@ -73,36 +89,66 @@
   .portfolio__row {
     display: grid;
     grid-template-columns: 1fr;
-    padding: var(--space-2) 0;
-    border-bottom: 1px solid var(--color-divider);
+    gap: 4px;
+    padding: 16px 0;
+    border-bottom: 1px solid var(--color-border);
     scroll-margin-top: calc(var(--header-height) + var(--space-3));
   }
 
   .portfolio__year,
   .portfolio__via {
-    color: var(--color-text-muted);
-    font-feature-settings: 'lnum', 'tnum';
+    font-family: var(--font-family-sans);
+    font-size: var(--font-size-small);
+    line-height: 1.4;
+    color: var(--color-text-secondary);
+  }
+
+  .portfolio__name {
+    font-family: var(--font-family-sans);
+    font-size: var(--font-size-body);
+    line-height: var(--line-height-body);
+    font-weight: 500;
+    color: var(--color-text-primary);
   }
 
   .portfolio__desc {
-    color: var(--color-text-muted);
+    font-family: var(--font-family-sans);
+    font-size: var(--font-size-body);
+    line-height: var(--line-height-body);
+    color: var(--color-text-secondary);
   }
 
-  .portfolio__link {
-    text-decoration: underline;
-    text-decoration-thickness: 1px;
-    text-underline-offset: 0.18em;
-  }
+  @media (min-width: 768px) {
+    .investing-section {
+      position: relative;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+    }
 
-  @media (min-width: 600px) {
+    .investing-section__index {
+      position: absolute;
+      top: 6px;
+      right: calc(100% + 12px);
+      grid-column: auto;
+      margin-bottom: 0;
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    .section-bar {
+      grid-column: 1 / span 9;
+      grid-row: 1;
+    }
+
     .portfolio {
-      grid-column: 1 / span 6;
+      grid-column: 1 / span 9;
+      grid-row: 2;
     }
 
     .portfolio__row {
-      grid-template-columns: 6ch minmax(0, 10em) minmax(0, 1fr) minmax(0, 10em);
+      grid-template-columns: 6ch minmax(0, 9em) minmax(0, 1fr) auto;
       gap: var(--grid-gutter);
       align-items: baseline;
+      padding-right: 12px;
     }
 
     .portfolio__via {
@@ -111,8 +157,8 @@
   }
 
   @media (min-width: 1024px) {
-    .portfolio {
-      grid-column: 1 / span 8;
+    .investing-section__index {
+      right: calc(100% + 16px);
     }
   }
 </style>

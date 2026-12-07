@@ -2,16 +2,8 @@
   /**
    * Landing caption + scene selector.
    *
-   * The caption sits at `opacity: 0` until the block is hovered, with no
-   * transition — it snaps. That is not an oversight copied from the reference,
-   * it is the behaviour that makes the page work: at rest the viewport is
-   * nothing but the drawing, and the text appears only for someone who has
-   * already reached for it. A fade would make it feel like a tooltip that was
-   * slow to arrive.
-   *
-   * Below 1024px the caption is not rendered visibly at all — there is no hover
-   * on a touch screen to reveal it with — so the accessible copy lives in the
-   * page's `.sr-only` block instead, and only the bullets remain.
+   * Preserved behind `LANDING_ENABLED` in `$lib/site.js`, unified onto
+   * `var(--font-family-sans)` (`KP Duo Sans`) with tabular numerals.
    *
    * @type {{
    *   title: string,
@@ -26,13 +18,13 @@
 
 <div class="visual-text">
   <div class="visual-description">
-    <p class="type-semi-mono-x-small visual-desc">
+    <p class="type-index visual-desc">
       <span class="visual-heading visual-heading--title">{title}</span>
       {#if body}<span class="visual-desc-body">{body}</span>{/if}
     </p>
   </div>
 
-  <nav class="visual-bullets type-mono-default" aria-label="Visual selector">
+  <nav class="visual-bullets type-small type-tabular" aria-label="Visual selector">
     {#each Array(count) as _, i (i)}
       <button
         class="bullet"
@@ -61,7 +53,8 @@
     gap: var(--space-5);
     pointer-events: auto;
     text-align: center;
-    color: var(--color-text-default);
+    font-family: var(--font-family-sans);
+    color: var(--color-text-primary);
     z-index: 2;
   }
 
@@ -77,17 +70,14 @@
 
   .visual-heading {
     display: block;
-    font-feature-settings: 'tnum', 'lnum';
+    font-variant-numeric: tabular-nums lining-nums;
+    font-feature-settings: 'lnum', 'tnum';
   }
 
-  /* Author-controlled line breaks: these captions are short enough that ragging
-     them by hand beats whatever the box width decides. */
   .visual-heading--title {
     white-space: pre-line;
   }
 
-  /* `1lh` is exactly one line of the caption's own leading, so the body sits on
-     the same baseline grid as the title above it regardless of font size. */
   .visual-desc-body {
     display: block;
     margin-top: 1lh;
@@ -97,8 +87,7 @@
     display: flex;
     gap: 12px;
     align-items: center;
-    color: var(--color-text-default);
-    font-feature-settings: 'tnum', 'lnum';
+    color: var(--color-text-primary);
   }
 
   .bullet {
@@ -115,9 +104,6 @@
     line-height: inherit;
   }
 
-  /* The active scene's number disappears, leaving `[ ]`. Tabular figures mean
-     the empty bracket is exactly as wide as a digit, so the row never reflows —
-     which is what lets an absence work as the state indicator. */
   .bullet.active .number {
     visibility: hidden;
   }

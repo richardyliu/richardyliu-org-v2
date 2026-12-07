@@ -2,72 +2,113 @@
   import { ui } from '$lib/state/ui.svelte.js';
 
   /**
-   * The only persistent affordance besides `[M]`. It sits bottom-centre on
-   * desktop — unusual, and the reason the page reads as an application rather
-   * than a document. On small screens it collapses to an icon in the corner,
-   * where a thumb can reach it.
+   * Find trigger button with three Cognition-aligned placements:
+   * - `sidebar`: sharp 0px outlined button (`Find [F]`, height 28px)
+   * - `mobile`: clean 15px plain text button in the mobile top bar
+   * - `menu`: full-width 24px row inside the mobile menu overlay
    *
-   * No z-index games to hide it behind the overlays: at z 30 it is simply below
-   * them, so both the menu backdrop and Find cover it on their own.
+   * @type {{ variant?: 'sidebar' | 'mobile' | 'menu' }}
    */
+  let { variant = 'sidebar' } = $props();
 </script>
 
-<button
-  class="btn btn--medium find-trigger js-only"
-  aria-label="Find"
-  onclick={() => ui.openFind()}
->
-  <svg
-    class="find-trigger__icon"
-    width="16"
-    height="16"
-    viewBox="0 0 16 16"
-    fill="none"
-    aria-hidden="true"
+{#if variant === 'sidebar'}
+  <button
+    class="btn btn--low btn--sm find-trigger find-trigger--sidebar js-only"
+    type="button"
+    aria-label="Find"
+    onclick={() => ui.openFind()}
   >
-    <circle cx="7" cy="7" r="4" stroke="currentColor" stroke-width="1" />
-    <path d="M10 10L14 14" stroke="currentColor" stroke-width="1" />
-  </svg>
-  <span class="find-trigger__label">Find [F]</span>
-</button>
+    <span>Find</span>
+    <span class="find-trigger__key">[F]</span>
+  </button>
+{:else if variant === 'mobile'}
+  <button
+    class="find-trigger find-trigger--mobile js-only"
+    type="button"
+    aria-label="Find"
+    onclick={() => ui.openFind()}
+  >
+    Find
+  </button>
+{:else}
+  <button
+    class="find-trigger find-trigger--menu type-nav-mobile js-only"
+    type="button"
+    aria-label="Find"
+    onclick={() => ui.openFind()}
+  >
+    <span>Find</span>
+    <span class="find-trigger__menu-key" aria-hidden="true">[F]</span>
+  </button>
+{/if}
 
 <style>
-  .find-trigger {
-    position: fixed;
-    bottom: var(--grid-margin);
-    right: var(--grid-margin);
-    left: auto;
-    z-index: 30;
-    min-width: var(--btn-min-width);
-    width: auto;
-    padding: 0 var(--btn-padding-sm);
+  .find-trigger--sidebar {
+    gap: 6px;
+    font-size: var(--font-size-button);
+    line-height: 1;
   }
 
-  .find-trigger__icon {
-    display: block;
-    flex-shrink: 0;
+  .find-trigger__key {
+    font-variant-numeric: tabular-nums lining-nums;
+    font-feature-settings: 'lnum', 'tnum';
+    opacity: 0.72;
   }
 
-  .find-trigger__label {
-    display: none;
+  .find-trigger--sidebar:hover .find-trigger__key,
+  .find-trigger--sidebar:focus-visible .find-trigger__key {
+    opacity: 1;
   }
 
-  @media (min-width: 1024px) {
-    .find-trigger {
-      right: auto;
-      left: 50%;
-      transform: translateX(-50%);
-      padding: 0 var(--btn-padding-lg);
-    }
+  .find-trigger--mobile {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    margin: 0;
+    font-family: var(--font-family-sans);
+    font-size: var(--font-size-nav);
+    font-weight: 400;
+    line-height: var(--line-height-nav);
+    color: var(--color-text-primary);
+    cursor: pointer;
+    transition: color 0.15s ease;
+  }
 
-    /* The label replaces the icon rather than joining it — the keycap `[F]`
-       already says what the magnifier would. */
-    .find-trigger__icon {
-      display: none;
-    }
+  .find-trigger--mobile:hover,
+  .find-trigger--mobile:focus-visible {
+    color: var(--color-accent);
+  }
 
-    .find-trigger__label {
-      display: inline;
-    }
+  .find-trigger--menu {
+    appearance: none;
+    width: 100%;
+    border: 0;
+    border-bottom: 1px solid var(--color-border);
+    border-radius: 0;
+    background: transparent;
+    padding: 12px 0;
+    margin: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    text-align: left;
+    color: var(--color-text-primary);
+    cursor: pointer;
+    transition: color 0.15s ease;
+  }
+
+  .find-trigger--menu:hover,
+  .find-trigger--menu:focus-visible {
+    color: var(--color-accent);
+  }
+
+  .find-trigger__menu-key {
+    font-size: var(--font-size-small);
+    line-height: 1;
+    color: var(--color-text-secondary);
+    font-variant-numeric: tabular-nums lining-nums;
+    font-feature-settings: 'lnum', 'tnum';
   }
 </style>

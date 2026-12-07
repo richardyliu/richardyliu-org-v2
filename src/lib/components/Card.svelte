@@ -2,28 +2,28 @@
   import { reveal } from '$lib/actions/reveal.js';
 
   /**
-   * One item in a list: media block, mono meta line, serif title.
+   * Cognition-styled architectural card: sharp 0px corners, `#e5e3e0` media well
+   * with `1px solid var(--color-border)` hairline border, `object-fit: contain`
+   * artwork, and metadata below.
    *
-   * The media block always renders, even with no image — an empty grey field at
-   * a fixed ratio. That is on purpose: it holds the grid, so a list of items
-   * with and without artwork still lines up, and a page does not reflow as
-   * covers load in.
-   *
-   * Without an `href` the card renders as a plain block: no link, no hover
-   * response. That is for entries that exist on the shelf but have nothing to
-   * open — pointing them at a placeholder anchor made them advertise a
-   * destination they do not have.
+   * Supports two metadata layouts:
+   *   - `index` (e.g. `01`..`09` on `/building`): Cognition Team pattern — title
+   *     left + muted tabular index right on the first row, caption (`sub`) below.
+   *   - `meta` (e.g. `11.27.2026` on `/reading`): muted tabular date, title,
+   *     and author (`sub`) below.
    *
    * @type {{
    *   href?: string | null,
    *   title: string,
    *   meta?: string,
+   *   index?: string,
    *   sub?: string,
    *   src?: string | null,
    *   alt?: string,
    *   ratio?: string,
    *   fit?: 'cover' | 'contain',
    *   external?: boolean,
+   *   eager?: boolean,
    *   compact?: boolean,
    *   delay?: number
    * }}
@@ -32,12 +32,14 @@
     href = null,
     title,
     meta = '',
+    index = '',
     sub = '',
     src = null,
     alt = '',
     ratio = '1 / 1',
-    fit = 'cover',
+    fit = 'contain',
     external = false,
+    eager = false,
     compact = false,
     delay = 0
   } = $props();
@@ -54,16 +56,31 @@
 >
   <div class="card__media" style:aspect-ratio={ratio}>
     {#if src}
-      <img class="card__image" style:object-fit={fit} {src} {alt} loading="lazy" decoding="async" />
+      <img
+        class="card__image"
+        style:object-fit={fit}
+        {src}
+        {alt}
+        loading={eager ? 'eager' : 'lazy'}
+        decoding="async"
+      />
     {/if}
   </div>
 
-  {#if meta}
-    <p class="card__meta type-semi-mono-small">{meta}</p>
+  {#if index}
+    <div class="card__header">
+      <p class="card__title card__title--indexed">{title}</p>
+      <span class="card__index type-tabular">{index}</span>
+    </div>
+  {:else}
+    {#if meta}
+      <p class="card__meta type-tabular">{meta}</p>
+    {/if}
+    <p class="card__title">{title}</p>
   {/if}
-  <p class="card__title type-serif-body">{title}</p>
+
   {#if sub}
-    <p class="card__sub {compact ? 'type-serif-small' : 'type-serif-body'}">{sub}</p>
+    <p class="card__sub" class:card__sub--compact={compact}>{sub}</p>
   {/if}
 </svelte:element>
 
@@ -78,7 +95,9 @@
   .card__media {
     position: relative;
     width: 100%;
-    background: var(--color-media-placeholder);
+    background: var(--color-surface-subtle);
+    border: 1px solid var(--color-border);
+    border-radius: 0;
     overflow: hidden;
   }
 
@@ -87,16 +106,14 @@
     height: 100%;
   }
 
-  /* A 4% black wash on hover. Just enough to register as a response on a white
-     page without introducing a second colour anywhere in the system. */
   .card__media::after {
     content: '';
     position: absolute;
     inset: 0;
-    background: #000;
+    background: var(--color-text-primary);
     opacity: 0;
     pointer-events: none;
-    transition: opacity 0.2s var(--ease-standard);
+    transition: opacity 0.15s ease;
   }
 
   a.card:hover .card__media::after,
@@ -104,25 +121,72 @@
     opacity: 0.04;
   }
 
+  .card__header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 10px 0 0;
+  }
+
+  .card__index {
+    flex-shrink: 0;
+    font-family: var(--font-family-sans);
+    font-size: var(--font-size-small);
+    line-height: 1.4;
+    color: var(--color-text-secondary);
+  }
+
   .card__meta {
-    margin: var(--space-1) 0 0;
-    color: var(--color-text-default);
+    margin: 10px 0 0;
+    font-family: var(--font-family-sans);
+    font-size: var(--font-size-small);
+    line-height: 1.4;
+    color: var(--color-text-secondary);
   }
 
   .card__title {
-    margin: var(--space-1) 0 0;
+    margin: 4px 0 0;
+    font-family: var(--font-family-sans);
+    font-size: var(--font-size-body);
+    line-height: 1.35;
+    font-weight: 500;
+    color: var(--color-text-primary);
+  }
+
+  .card__title--indexed {
+    margin: 0;
+    min-width: 0;
+  }
+
+  .card__meta + .card__title {
+    margin-top: 2px;
+  }
+
+  .card__media + .card__title {
+    margin-top: 10px;
   }
 
   a.card:hover .card__title,
   a.card:focus-visible .card__title {
+    color: var(--color-accent);
     text-decoration: underline;
+    text-decoration-style: dotted;
+    text-decoration-color: var(--color-accent-underline);
+    text-underline-offset: 4px;
     text-decoration-thickness: 1px;
-    text-underline-offset: 0.18em;
   }
 
   .card__sub {
-    margin: 0;
-    color: var(--color-text-muted);
+    margin: 4px 0 0;
+    font-family: var(--font-family-sans);
+    font-size: var(--font-size-small);
+    line-height: 1.4;
+    color: var(--color-text-secondary);
+  }
+
+  .card__sub--compact {
+    font-size: var(--font-size-small);
   }
 
   .card:focus-visible {
@@ -130,7 +194,7 @@
   }
 
   .card:focus-visible .card__media {
-    outline: 2px solid var(--color-focus-outline);
+    outline: 2px solid var(--color-accent);
     outline-offset: 2px;
   }
 </style>

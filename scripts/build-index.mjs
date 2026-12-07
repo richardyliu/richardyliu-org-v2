@@ -72,7 +72,7 @@ const STATIC_PAGES = [
   { title: 'Building', path: '/building', kind: 'page', text: 'robots hardware rover competition robotics industrial inventory arm intake shooter elevator' },
   { title: 'Reading', path: '/reading', kind: 'page', text: 'shelf books read notes articles essays' },
   { title: 'Investing', path: '/investing', kind: 'page', text: 'investments portfolio companies' },
-  { title: 'Colophon', path: '/colophon', kind: 'page', text: 'typography newsreader geist mono design system credits build' }
+  { title: 'Colophon', path: '/colophon', kind: 'page', text: 'typography kp duo sans design system credits build' }
 ];
 for (const p of STATIC_PAGES) push(p.title, p.path, p.kind, p.text);
 

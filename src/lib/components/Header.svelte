@@ -1,36 +1,34 @@
 <script>
   import { page } from '$app/state';
   import BrandMark from './BrandMark.svelte';
+  import FindTrigger from './FindTrigger.svelte';
   import { ui } from '$lib/state/ui.svelte.js';
-  import { NAV } from '$lib/site.js';
+  import { NAV, LEGAL_ROWS } from '$lib/site.js';
   import { nextPinState } from '$lib/header-pin.js';
 
-  /**
-   * The bar is a three-column grid — `1fr auto 1fr` — so the brand sits on the
-   * true optical centre of the viewport regardless of how wide the breadcrumb
-   * or the menu button get. Nothing is centred with transforms.
-   */
+  const SOCIAL_LINKS = LEGAL_ROWS.flat();
 
-  /** Section the current URL belongs to, for the `Richard Liu / Reading` crumb. */
-  let crumb = $derived.by(() => {
-    const path = page.url.pathname;
-    if (path === '/') return null;
-    const top = '/' + (path.split('/').filter(Boolean)[0] ?? '');
-    const match = NAV.find((n) => n.href === top);
-    if (match) return { label: match.label, href: match.href };
-    // Standalone pages (/colophon) still get a crumb, just not a nav-backed one.
-    const label = top.slice(1).replace(/-/g, ' ');
-    return { label: label.charAt(0).toUpperCase() + label.slice(1), href: top };
-  });
+  let currentTop = $derived('/' + (page.url.pathname.split('/').filter(Boolean)[0] ?? ''));
+  let normalizedPath = $derived(
+    page.url.pathname.length > 1 ? page.url.pathname.replace(/\/+$/, '') : '/'
+  );
+  let activeSections = $derived(ui.sectionsFor(normalizedPath));
+  let activeSection = $derived(ui.activeSectionId || activeSections[0]?.id || '');
+
+  function handleNavClick(/** @type {MouseEvent} */ e, /** @type {string} */ href) {
+    const itemSections = ui.sectionsFor(href);
+    if (normalizedPath === href && itemSections.length > 0) {
+      e.preventDefault();
+      ui.toggleSubmenu();
+    } else {
+      ui.submenuExpanded = true;
+    }
+  }
 
   let lastY = 0;
 
   /**
-   * Mobile header hide-on-scroll-down / show-on-scroll-up. Deliberately not a
-   * CSS-only `position: sticky`: the point is to give the small viewport its
-   * full height while reading and hand the chrome back the instant the reader
-   * reverses direction. The decision itself lives in `nextPinState` so it can be
-   * tested without a scroll listener.
+   * Mobile header hide-on-scroll-down / show-on-scroll-up via `nextPinState`.
    */
   function onScroll() {
     const next = nextPinState({ y: window.scrollY, lastY, pinned: ui.headerPinned });
@@ -47,102 +45,126 @@
 
 <header
   class="header"
-  class:header--pinned={ui.headerPinned}
+  class:header--pinned={ui.headerPinned || ui.menuOpen}
   class:header--open={ui.menuOpen}
 >
-  <div class="header__bar layout-container">
-    {#if ui.menuOpen}
-      <!-- Open state drops the wordmark for the seal, which reads as a "back to
-           the top level" affordance while the panel covers the page. -->
-      <a href="/" class="header__logo-mark" aria-label="Richard Liu — home">
-        <BrandMark variant="seal" />
-      </a>
-    {:else}
-      <nav class="header__brand" aria-label="Breadcrumb">
-        <a href="/" class="header__logo-word" aria-label="Richard Liu — home">
-          <BrandMark variant="word" />
-        </a>
-        {#if crumb}
-          <span class="header__breadcrumb-separator" aria-hidden="true">/</span>
-          <a href={crumb.href} class="header__breadcrumb">{crumb.label}</a>
-        {/if}
-      </nav>
-    {/if}
+  <div class="header__sidebar">
+    <a href="/" class="header__brand" aria-label="Richard Liu — home">
+      <BrandMark variant="full" />
+    </a>
 
-    <!-- `display: contents` at ≥1024px lets this wrapper hand its child
-         straight to the grid, then the child pins itself to the container edge. -->
-    <div class="header__actions js-only">
-      <button
-        class="btn btn--medium header__menu-text"
-        class:header__menu-text--open={ui.menuOpen}
-        type="button"
-        aria-label={ui.menuOpen ? 'Close menu' : 'Open menu'}
-        aria-expanded={ui.menuOpen}
-        aria-controls="main-nav-panel"
-        onclick={() => ui.toggleMenu()}
-      >
-        <!-- Both layers occupy the same grid cell so the pill never changes
-             width between `[M]` and the ✕. -->
-        <span class="header__menu-text-stack">
-          <span class="header__menu-text-layer header__menu-text-label" aria-hidden="true"
-            >[M]</span
+    <nav class="header__nav" aria-label="Primary">
+      {#each NAV as item (item.href)}
+        {@const itemSections = ui.sectionsFor(item.href)}
+        {@const isCurrent = currentTop === item.href}
+        {@const hasSubmenu = itemSections.length > 0}
+        {@const isExpanded = isCurrent && normalizedPath === item.href && hasSubmenu && ui.submenuExpanded}
+        <div class="header__nav-group">
+          <a
+            href={item.href}
+            class="header__nav-link type-nav"
+            class:header__nav-link--active={isCurrent}
+            aria-current={isCurrent ? 'page' : undefined}
+            aria-expanded={isCurrent && normalizedPath === item.href && hasSubmenu ? ui.submenuExpanded : undefined}
+            onclick={(e) => handleNavClick(e, item.href)}
           >
-          <span class="header__menu-text-layer header__menu-text-close" aria-hidden="true">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M4 4L12 12M12 4L4 12" stroke="currentColor" stroke-width="1" />
-            </svg>
-          </span>
-        </span>
-      </button>
+            <span class="header__nav-indicator" aria-hidden="true"></span>
+            <span>{item.label}</span>
+          </a>
+
+          {#if hasSubmenu}
+            <div
+              class="header__submenu-wrap"
+              class:header__submenu-wrap--open={isExpanded}
+              aria-hidden={!isExpanded}
+            >
+              <div class="header__submenu-clip">
+                <ol class="header__submenu" aria-label={`${item.label} sections`}>
+                  {#each itemSections as section, i (section.id)}
+                    <li class="header__submenu-item" style={`--i: ${i};`}>
+                      <a
+                        class="header__sublink"
+                        class:header__sublink--active={isCurrent && activeSection === section.id}
+                        href={`${item.href}#${section.id}`}
+                        tabindex={isExpanded ? 0 : -1}
+                        onclick={(e) => {
+                          if (normalizedPath === item.href) {
+                            e.preventDefault();
+                            ui.jumpToSection(section.id);
+                          }
+                        }}
+                      >
+                        <span class="header__sublink-marker type-tabular" aria-hidden="true"
+                          >{String(i + 1).padStart(2, '0')}</span
+                        >
+                        <span>{section.label}</span>
+                      </a>
+                    </li>
+                  {/each}
+                </ol>
+              </div>
+            </div>
+          {/if}
+        </div>
+      {/each}
+    </nav>
+
+    <div class="header__social" aria-label="Elsewhere">
+      {#each SOCIAL_LINKS as link (link.href)}
+        <a
+          href={link.href}
+          class="header__social-link"
+          target={link.external ? '_blank' : undefined}
+          rel={link.external ? 'noreferrer noopener' : undefined}
+        >
+          {link.label}
+        </a>
+      {/each}
     </div>
 
+    <div class="header__find">
+      <FindTrigger variant="sidebar" />
+    </div>
+  </div>
+
+  <div class="header__mobile-actions">
+    <FindTrigger variant="mobile" />
+
     <button
-      class="btn btn--medium btn--icon-only header__menu-button js-only"
+      class="header__menu-btn js-only"
       type="button"
-      aria-label={ui.menuOpen ? 'Close menu' : 'Open menu'}
+      aria-label="Open menu"
       aria-expanded={ui.menuOpen}
       aria-controls="main-nav-panel"
+      aria-hidden={ui.menuOpen ? 'true' : undefined}
+      tabindex={ui.menuOpen ? -1 : undefined}
       onclick={() => ui.toggleMenu()}
     >
-      {#if ui.menuOpen}
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path d="M4 4L12 12M12 4L4 12" stroke="currentColor" stroke-width="1" />
-        </svg>
-      {:else}
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path d="M2 6H14M2 10H14" stroke="currentColor" stroke-width="1" />
-        </svg>
-      {/if}
+      Menu
     </button>
 
-    <!-- Scripting-off path: a label driving the checkbox in +layout.svelte. The
-         whole menu still opens and closes with CSS alone. -->
-    <label for="nojs-nav-toggle" class="btn btn--medium header__nojs-menu nojs-only">
-      <span class="header__nojs-menu-label header__nojs-menu-label--open" aria-hidden="true"
-        >[M]</span
-      >
-      <span class="header__nojs-menu-label header__nojs-menu-label--close" aria-hidden="true"
-        >[X]</span
-      >
-      <span class="sr-only">Menu</span>
+    <label for="nojs-nav-toggle" class="header__nojs-menu nojs-only">
+      <span class="header__nojs-menu-label header__nojs-menu-label--open">Menu</span>
+      <span class="header__nojs-menu-label header__nojs-menu-label--close">Close</span>
     </label>
   </div>
 </header>
 
 <style>
-  /*
-   * Below 1024px the header is a sticky bar parked one full height above the
-   * viewport, slid into place by toggling `top`. Transitioning `top` rather
-   * than `transform` keeps it out of the way of the backdrop-filter on the
-   * pills, which would otherwise sample a composited layer and flicker.
-   */
+  /* Mobile (<768px): fixed 64px top bar with hide-on-scroll-down / show-on-scroll-up */
   .header {
-    position: sticky;
+    position: fixed;
     top: calc(var(--header-height) * -1);
-    z-index: var(--z-index-header);
-    background: var(--color-surface-default);
-    color: var(--color-text-default);
-    min-height: var(--header-height);
+    left: 0;
+    right: 0;
+    z-index: var(--z-index-overlay);
+    height: var(--header-height);
+    padding-inline: var(--container-padding);
+    background: var(--color-background);
+    color: var(--color-text-primary);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     transition: top 0.22s var(--ease-emphasized);
     will-change: top;
   }
@@ -157,181 +179,275 @@
     }
   }
 
-  .header__bar {
-    position: relative;
-    height: var(--header-height);
-    display: grid;
-    grid-template-columns: 1fr auto 1fr;
-    align-items: center;
-  }
-
-  .header__logo-mark,
-  .header__logo-word {
-    margin: 0;
-    color: inherit;
-    text-decoration: none;
+  .header__sidebar {
     display: flex;
     align-items: center;
-    z-index: 1;
-  }
-
-  .header__logo-mark {
-    grid-column: 1;
   }
 
   .header__brand {
-    grid-column: 2;
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    gap: 0;
-    min-width: 0;
-    text-align: center;
-  }
-
-  /*
-   * Identical type to the wordmark, and deliberately NO vertical nudge.
-   *
-   * The reference lifts its breadcrumb by a few pixels because its wordmark is
-   * an SVG with a tight bounding box, so the text beside it has to be pulled up
-   * onto the same optical line. Ours is live text in the same face at the same
-   * size, so its line box already matches — and copying that nudge across shifted
-   * the crumb 2.5px above the name (5px of margin, halved by the row's
-   * `align-items: center`). Both sides now measure 28px tall with a common
-   * baseline. Do not reintroduce a margin here.
-   */
-  .header__breadcrumb-separator,
-  .header__breadcrumb {
-    display: inline-block;
-    font-family: var(--font-family-serif);
-    font-size: var(--brand-font-size);
-    line-height: 1;
-    letter-spacing: -0.02em;
-  }
-
-  .header__breadcrumb-separator {
-    margin-inline: 0.1em;
-  }
-
-  .header__breadcrumb {
     color: inherit;
     text-decoration: none;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 20ch;
   }
 
-  /* No breakpoint rule needed any more: --brand-font-size steps up on its own,
-     and the wordmark steps with it. */
-
-  .header__menu-button {
-    grid-column: 3;
-    justify-self: end;
-    z-index: 1;
-  }
-
-  .header__menu-text {
+  .header__nav,
+  .header__social,
+  .header__find {
     display: none;
   }
 
-  .header__actions {
-    display: contents;
+  .header__mobile-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 16px;
   }
 
+  .header__menu-btn,
   .header__nojs-menu {
-    display: none;
-    grid-column: 3;
-    justify-self: end;
-    z-index: 1;
+    appearance: none;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    margin: 0;
+    font-family: var(--font-family-sans);
+    font-size: var(--font-size-nav);
+    font-weight: 400;
+    line-height: var(--line-height-nav);
+    color: var(--color-text-primary);
     cursor: pointer;
+    transition: color 0.15s ease;
+  }
+
+  .header__menu-btn:hover,
+  .header__menu-btn:focus-visible,
+  .header__nojs-menu:hover,
+  .header__nojs-menu:focus-visible {
+    color: var(--color-accent);
   }
 
   .header__nojs-menu-label--close {
     display: none;
   }
 
-  /*
-   * At desktop the header stops being chrome and becomes part of the page: it
-   * scrolls away with the content, and the `[M]` control detaches into a fixed
-   * pill aligned to the *content* container's right edge, not the viewport's,
-   * so it stays in the grid on ultra-wide screens.
-   */
-  @media (min-width: 1024px) {
+  /* Desktop (>=768px): Cognition sticky left sidebar in cols 1–3 */
+  @media (min-width: 768px) {
     .header {
-      position: relative;
-      top: auto;
-      background: transparent;
+      position: sticky;
+      grid-column: 1 / span 3;
+      grid-row: 1;
+      align-self: start;
+      margin-top: calc(var(--spacing-section) + var(--page-margin-top));
+      top: calc(var(--page-margin-top) + 80px);
+      transform: translateY(-64px);
+      margin-left: calc(var(--sidebar-offset) * -1);
+      z-index: var(--z-index-header);
+      left: auto;
+      right: auto;
+      height: auto;
       min-height: 0;
-      z-index: auto;
+      padding-inline: 0;
+      background: transparent;
+      display: block;
       transition: none;
       will-change: auto;
     }
 
-    .header.header--pinned {
-      top: auto;
+    .header--pinned {
+      top: calc(var(--page-margin-top) + 80px);
     }
 
-    .header.header--open {
-      position: sticky;
-      top: 0;
-      z-index: calc(var(--z-index-modal) + 11);
-      /* The bar spans the panel while open, so it must not eat clicks meant for
-         the nav underneath — only its own controls opt back in. */
-      pointer-events: none;
-    }
-
-    .header.header--open .header__logo-mark,
-    .header.header--open .header__logo-word,
-    .header.header--open .header__menu-text {
-      pointer-events: auto;
-    }
-
-    .header__menu-button {
+    .header__mobile-actions {
       display: none;
     }
 
-    .header__actions {
+    .header__sidebar {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+    }
+
+    .header__brand {
+      display: none;
+    }
+
+    .header__nav {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      margin-top: 40px;
+    }
+
+    .header__nav-group {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+    }
+
+    .header__submenu-wrap {
+      display: grid;
+      grid-template-rows: 0fr;
+      opacity: 0;
+      pointer-events: none;
+      transition:
+        grid-template-rows 0.38s var(--ease-emphasized),
+        opacity 0.24s ease;
+    }
+
+    .header__submenu-wrap--open {
+      grid-template-rows: 1fr;
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .header__submenu-clip {
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    .header__submenu {
+      list-style: none;
+      margin: 0;
+      padding: 5px 12px 9px calc(var(--sidebar-offset) + 12px);
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 3px;
+    }
+
+    .header__submenu-item {
+      margin: 0;
+      opacity: 0;
+      transform: translateY(-5px);
+      transition:
+        opacity 0.2s ease,
+        transform 0.34s var(--ease-emphasized);
+    }
+
+    .header__submenu-wrap--open .header__submenu-item {
+      opacity: 1;
+      transform: translateY(0);
+      transition-delay: calc(var(--i, 0) * 35ms + 30ms);
+    }
+
+    .header__sublink {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 6px;
+      padding: 1px 0;
+      font-family: var(--font-family-sans);
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--color-text-secondary);
+      text-decoration: none;
+      transition: color 0.18s ease, transform 0.18s var(--ease-emphasized);
+    }
+
+    .header__sublink:hover {
+      transform: translateX(2px);
+    }
+
+    .header__sublink-marker {
+      font-size: var(--font-size-index);
+      opacity: 0.78;
+      transition: opacity 0.18s ease;
+    }
+
+    .header__sublink--active,
+    .header__sublink:hover,
+    .header__sublink:focus-visible {
+      color: var(--color-accent);
+    }
+
+    .header__sublink--active .header__sublink-marker {
+      opacity: 1;
+    }
+
+    .header__nav-link {
       display: flex;
       align-items: center;
-      gap: var(--btn-padding-sm);
-      position: fixed;
-      top: calc((var(--header-height) - var(--btn-height)) / 2);
-      right: max(
-        var(--grid-margin),
-        (100vw - var(--layout-max-width)) / 2 + var(--grid-margin)
-      );
-      z-index: calc(var(--z-index-modal) + 11);
+      gap: 10px;
+      padding-block: 1px;
+      color: var(--color-text-primary);
+      text-decoration: none;
+      transition: color 0.2s ease;
     }
 
-    .header__menu-text {
-      display: inline-flex;
-      gap: 0;
-    }
-
-    .header__menu-text-stack {
-      display: grid;
-      place-items: center;
-    }
-
-    .header__menu-text-layer {
-      grid-area: 1 / 1;
+    .header__nav-indicator {
+      width: 8px;
+      height: 12px;
+      flex-shrink: 0;
       display: inline-flex;
       align-items: center;
-      gap: 0;
+      justify-content: flex-start;
     }
 
-    /* `visibility` rather than `display`, so the hidden layer keeps reserving
-       its width and the pill cannot resize mid-transition. */
-    .header__menu-text-close {
-      visibility: hidden;
+    .header__nav-indicator::before {
+      content: '';
+      display: block;
+      width: 2px;
+      height: 12px;
+      background: var(--color-accent);
+      opacity: 0;
+      transform: scaleY(0.35);
+      transform-origin: center;
+      transition:
+        opacity 0.24s var(--ease-emphasized),
+        transform 0.3s var(--ease-emphasized);
     }
 
-    .header__menu-text--open .header__menu-text-label {
-      visibility: hidden;
+    .header__nav-link--active {
+      color: var(--color-accent);
     }
 
-    .header__menu-text--open .header__menu-text-close {
-      visibility: visible;
+    .header__nav-link--active .header__nav-indicator::before {
+      opacity: 1;
+      transform: scaleY(1);
+    }
+
+    .header__nav-link:hover,
+    .header__nav-link:focus-visible {
+      color: var(--color-accent);
+    }
+
+    .header__social {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+      margin-left: var(--sidebar-offset);
+      margin-top: 24px;
+    }
+
+    .header__social-link {
+      padding: 1px 0;
+      font-family: var(--font-family-sans);
+      font-size: var(--font-size-small);
+      line-height: 1.45;
+      color: var(--color-text-secondary);
+      text-decoration: none;
+      transition: color 0.18s ease;
+    }
+
+    .header__social-link:hover,
+    .header__social-link:focus-visible {
+      color: var(--color-accent);
+    }
+
+    .header__find {
+      display: block;
+      margin-left: var(--sidebar-offset);
+      margin-top: 20px;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .header__submenu-wrap,
+      .header__submenu-item,
+      .header__sublink,
+      .header__nav-indicator::before {
+        transition: none;
+        transition-delay: 0ms;
+      }
     }
   }
 </style>

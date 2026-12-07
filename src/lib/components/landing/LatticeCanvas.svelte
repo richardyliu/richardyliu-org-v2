@@ -125,7 +125,7 @@
 
     // Every ray behind the head is re-cast each frame. Idempotent, and cheaper
     // than the bookkeeping needed to cast each one only once.
-    ctx.strokeStyle = 'rgba(0,0,0,0.05)';
+    ctx.strokeStyle = 'rgba(23,25,32,0.05)';
     ctx.beginPath();
     for (let i = 0; i <= upto; i++) {
       const a = (i / rays) * Math.PI * 2;
@@ -148,7 +148,7 @@
 
     // The bright beam keeps circling after the map has converged, so the scene
     // stays alive without the map having to keep changing.
-    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.strokeStyle = 'rgba(23,25,32,0.45)';
     ctx.beginPath();
     for (let k = 0; k < 14; k++) {
       const a = beam - k * 0.012;
@@ -165,7 +165,7 @@
     }
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+    ctx.strokeStyle = 'rgba(23,25,32,0.8)';
     ctx.beginPath();
     for (const k of occ.cells) {
       const cx = k % cols;
@@ -174,7 +174,7 @@
     }
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(0,0,0,0.9)';
+    ctx.strokeStyle = 'rgba(23,25,32,0.9)';
     ctx.beginPath();
     ctx.arc(ox, oy, 3.5, 0, Math.PI * 2);
     ctx.moveTo(ox - 8, oy);
@@ -216,7 +216,7 @@
     const y0 = (h - size) / 2;
 
     ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(0,0,0,0.16)';
+    ctx.strokeStyle = 'rgba(23,25,32,0.16)';
     ctx.beginPath();
     for (let i = 0; i <= n; i++) {
       ctx.moveTo(x0 + i * step, y0);
@@ -228,7 +228,7 @@
 
     // Two wavefronts, offset, so the array never reads as fully idle.
     const heads = [(t * 2.1) % (n * 2), (t * 2.1 + n) % (n * 2)];
-    ctx.strokeStyle = 'rgba(0,0,0,0.9)';
+    ctx.strokeStyle = 'rgba(23,25,32,0.9)';
     for (const head of heads) {
       ctx.beginPath();
       for (let r = 0; r < n; r++) {
@@ -250,7 +250,7 @@
     }
 
     // Operand feeds along the top and left edges.
-    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.strokeStyle = 'rgba(23,25,32,0.45)';
     ctx.beginPath();
     for (let i = 0; i < n; i++) {
       const phase = (t * 2.1 - i) % 6;
@@ -295,7 +295,7 @@
     // Arcs fade in on a rolling cycle rather than all at once.
     const cycle = 9;
     const head = (t / cycle) % 1;
-    ctx.strokeStyle = 'rgba(0,0,0,0.16)';
+    ctx.strokeStyle = 'rgba(23,25,32,0.16)';
     ctx.beginPath();
     for (let i = 0; i < shots; i++) {
       const frac = i / shots;
@@ -308,7 +308,7 @@
     }
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+    ctx.strokeStyle = 'rgba(23,25,32,0.8)';
     ctx.beginPath();
     for (const [lx, ly] of landings) {
       ctx.moveTo(lx - 1.6, ly);
@@ -320,14 +320,14 @@
 
     // 1σ and 2σ contours, breathing very slightly so the frame is never static.
     const pulse = 1 + Math.sin(t * 0.5) * 0.012;
-    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+    ctx.strokeStyle = 'rgba(23,25,32,0.5)';
     for (const k of [1, 2]) {
       ctx.beginPath();
       ctx.ellipse(aim[0], aim[1], w * 0.055 * k * pulse, h * 0.045 * k * pulse, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+    ctx.strokeStyle = 'rgba(23,25,32,0.35)';
     ctx.beginPath();
     ctx.moveTo(tee[0], tee[1]);
     ctx.lineTo(aim[0], aim[1]);
@@ -369,7 +369,7 @@
     }
 
     ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(0,0,0,0.14)';
+    ctx.strokeStyle = 'rgba(23,25,32,0.14)';
     ctx.beginPath();
     for (let i = 0; i < nodes.length; i++) {
       for (let j = i + 1; j < nodes.length; j++) {
@@ -386,7 +386,7 @@
     // A handful of cross-cluster edges. Subjects genuinely overlap — a book on
     // Chinese industrial policy belongs to three of these clusters — and without
     // them the ring reads as eight unrelated clouds around an empty middle.
-    ctx.strokeStyle = 'rgba(0,0,0,0.07)';
+    ctx.strokeStyle = 'rgba(23,25,32,0.07)';
     ctx.beginPath();
     const bridge = lcg(0x4d2);
     for (let k = 0; k < 26; k++) {
@@ -398,7 +398,7 @@
     }
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+    ctx.strokeStyle = 'rgba(23,25,32,0.75)';
     ctx.beginPath();
     for (const [x, y] of nodes) {
       ctx.moveTo(x + 1.7, y);
@@ -437,7 +437,7 @@
     }
 
     ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(0,0,0,0.18)';
+    ctx.strokeStyle = 'rgba(23,25,32,0.18)';
     ctx.beginPath();
     for (let l = 0; l < layers - 1; l++) {
       for (const a of cols[l]) {
@@ -452,7 +452,7 @@
     ctx.stroke();
 
     // Nodes.
-    ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+    ctx.strokeStyle = 'rgba(23,25,32,0.8)';
     ctx.beginPath();
     for (const col of cols) {
       for (const [x, y] of col) {
@@ -489,7 +489,7 @@
     if (from && to) {
       const mid = (from[0] + to[0]) / 2;
       const [tx, ty] = cubicAt(from, [mid, from[1]], [mid, to[1]], to, ease);
-      ctx.strokeStyle = 'rgba(0,0,0,0.95)';
+      ctx.strokeStyle = 'rgba(23,25,32,0.95)';
       ctx.beginPath();
       ctx.arc(tx, ty, 4.5, 0, Math.PI * 2);
       ctx.stroke();
@@ -497,7 +497,7 @@
       // The back-edge is drawn only while it is being travelled, so a retry is
       // an event rather than a permanent feature of the diagram.
       if (leg === retryAt) {
-        ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+        ctx.strokeStyle = 'rgba(23,25,32,0.45)';
         ctx.beginPath();
         ctx.moveTo(route[retryAt][0], route[retryAt][1] - 12);
         ctx.bezierCurveTo(
