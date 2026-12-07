@@ -238,7 +238,7 @@
       grid-row: 1;
       align-self: start;
       margin-top: calc(var(--spacing-section) + var(--page-margin-top));
-      top: calc(var(--page-margin-top) + 80px);
+      top: calc(var(--spacing-section) + var(--page-margin-top));
       transform: translateY(-64px);
       margin-left: calc(var(--sidebar-offset) * -1);
       z-index: var(--z-index-header);
@@ -254,7 +254,7 @@
     }
 
     .header--pinned {
-      top: calc(var(--page-margin-top) + 80px);
+      top: calc(var(--spacing-section) + var(--page-margin-top));
     }
 
     .header__mobile-actions {
