@@ -223,7 +223,7 @@
 
     .reading-section__index {
       position: absolute;
-      top: 6px;
+      top: 1px;
       right: calc(100% + 12px);
       grid-column: auto;
       margin-bottom: 0;

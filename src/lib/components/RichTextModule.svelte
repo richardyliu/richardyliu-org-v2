@@ -65,7 +65,7 @@
 
     .rich-text-module__index {
       position: absolute;
-      top: 4px;
+      top: 1px;
       right: calc(100% + 12px);
       grid-column: auto;
       margin-bottom: 0;

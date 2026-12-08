@@ -1,6 +1,6 @@
 <script>
   import ContentPage from '$lib/components/ContentPage.svelte';
-  import { isoDotDate } from '$lib/content.js';
+  import { researchDate } from '$lib/content.js';
   import { reveal } from '$lib/actions/reveal.js';
 
   /** @type {{ data: { posts: import('$lib/content.js').ResearchPost[] } }} */
@@ -21,15 +21,15 @@
           use:reveal={{ delay: i * 50 }}
         >
           <a class="research-row" href={`/research/${post.slug}`}>
-            <time class="research-row__date type-tabular" datetime={post.date}>
-              {isoDotDate(post.date)}
-            </time>
             <div class="research-row__body">
               <h2 class="research-row__title">{post.title}</h2>
               {#if post.summary}
                 <p class="research-row__summary">{post.summary}</p>
               {/if}
             </div>
+            <time class="research-row__date type-tabular" datetime={post.date}>
+              {researchDate(post.date)}
+            </time>
           </a>
         </li>
       {/each}
@@ -92,7 +92,6 @@
     letter-spacing: var(--tracking-heading);
     font-weight: 500;
     color: var(--color-text-primary);
-    text-wrap: balance;
     transition: color 0.15s ease;
   }
 
@@ -131,13 +130,14 @@
     }
 
     .research-row {
-      grid-template-columns: 12ch minmax(0, 1fr);
-      gap: var(--grid-gutter);
+      grid-template-columns: minmax(0, 1fr) auto;
+      column-gap: 32px;
       align-items: baseline;
       padding: 32px 0;
     }
 
     .research-row__date {
+      text-align: right;
       padding-top: 2px;
     }
   }

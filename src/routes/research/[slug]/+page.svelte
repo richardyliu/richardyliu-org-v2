@@ -1,6 +1,7 @@
 <script>
   import PageSidebar from '$lib/components/PageSidebar.svelte';
-  import { isoDotDate } from '$lib/content.js';
+  import { researchDate } from '$lib/content.js';
+  import { reveal } from '$lib/actions/reveal.js';
 
   /**
    * Cognition Blog Post pattern inside `.site-main` (aligned to the 2nd
@@ -23,7 +24,7 @@
   </div>
 
   <article class="post__article">
-    <header class="post__header">
+    <header class="post__header" data-reveal="" use:reveal>
       <h1 class="post__title">{data.post.title}</h1>
       <div class="post__meta">
         <span class="post__author">
@@ -36,20 +37,20 @@
           {/if}
         </span>
         <time class="post__date type-tabular" datetime={data.post.date}>
-          {isoDotDate(data.post.date)}
+          {researchDate(data.post.date)}
         </time>
       </div>
     </header>
 
     {#if data.post.summary}
-      <p class="post__lead">{data.post.summary}</p>
+      <p class="post__lead" data-reveal="" use:reveal={{ delay: 60 }}>{data.post.summary}</p>
     {/if}
 
-    <div class="post__prose prose">
+    <div class="post__prose prose" data-reveal="" use:reveal={{ delay: 110 }}>
       <Body />
     </div>
 
-    <footer class="post__footer">
+    <footer class="post__footer" data-reveal="" use:reveal>
       <a class="link type-small type-tabular" href="/research">[←] Back to Research</a>
       {#if data.post.repo}
         <a

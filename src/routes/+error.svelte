@@ -49,7 +49,7 @@
 
     .error__code {
       position: absolute;
-      top: 8px;
+      top: 2px;
       right: calc(100% + 12px);
       grid-column: auto;
       margin-bottom: 0;

@@ -6,7 +6,7 @@ export const FIND_PROMPT = 'richardyliu';
 
 /** @type {{ label: string, href: string }[]} */
 export const NAV = [
-  { label: 'About', href: '/' },
+  { label: 'Home', href: '/' },
   { label: 'Research', href: '/research' },
   { label: 'Building', href: '/building' },
   { label: 'Reading', href: '/reading' },

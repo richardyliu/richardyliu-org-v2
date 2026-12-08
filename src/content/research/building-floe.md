@@ -1,9 +1,9 @@
 ---
-title: "Building Floe: A 48.6k-LOC Object-Storage-Native Hybrid Search Engine in Rust"
+title: "Building Floe: A 70.0k-LOC Object-Storage-Native Hybrid Search Engine in Rust"
 author: "Richard Liu"
-date: "2026-12-06"
-summary: "How we built a zero-consensus vector, BM25, and metadata-filtered search engine from scratch on S3/R2 conditional writes—what worked, what broke on real SIFT-1M data, and the five gaps that still separate it from a production-scale multi-tenant cloud search service."
-repo: "https://github.com/richardyliu/Floe"
+date: "2026-12-07"
+summary: "How we built a zero-consensus vector, BM25, and metadata-filtered search engine from scratch on S3/R2 conditional writes—what worked, what broke on real SIFT-1M, GIST-960d, BEIR FiQA, and live AWS S3 / Cloudflare R2 workloads, how v0.8 cut Hot RAM to 0.50–0.70 ms and read amplification 21.2×, and the remaining gaps separating it from a planetary-scale multi-tenant cloud search service."
+repo: "https://github.com/richardyliu/FloeDB"
 sections:
   - id: "economic-paradox"
     label: "Economic Paradox"
@@ -22,7 +22,7 @@ sections:
   - id: "bm25-hybrid"
     label: "BM25 & Hybrid"
   - id: "benchmarks"
-    label: "SIFT-1M & Cost"
+    label: "v0.8 & Baselines"
   - id: "http-mcp"
     label: "REST & MCP"
   - id: "critique"
@@ -45,31 +45,29 @@ Meanwhile, modern cloud object storage quietly handed database engineers two pri
 - **Strong read-after-write consistency** on GET/LIST.
 - **Conditional atomic Compare-and-Swap (CAS) PUTs** (`If-None-Match: *` and `If-Match: <etag>`).
 
-**Floe** (`floe`) is a 48,661-LOC, from-scratch Rust search engine (`v0.1-wal` through `v0.7-production-hardening`) built directly on those two primitives. There is no Raft, no Kafka, and no wrapped search engine anywhere in `Cargo.lock` (`hnsw`, `usearch`, `tantivy`, `lancedb`, `faiss`, `qdrant`, and `sqlite-vec` are all absent). Cold namespaces rest in S3, Cloudflare R2, MinIO, or local disk for pennies per gigabyte; active namespaces inflate on demand through a **3-tier elastic cache** (RAM LRU → 128 KiB NVMe chunk cache → Object Storage) using bounded HTTP `Range` reads.
+**Floe** (`floe`) is a **70,033-LOC** (`61,032` src + `9,001` integration tests across 12 crates, 80 `.rs` files), from-scratch Rust search engine (`v0.1-wal` through `v0.8`) built directly on those two primitives. There is no Raft, no Kafka, and no wrapped search engine anywhere in `Cargo.lock` (`hnsw`, `usearch`, `tantivy`, `lancedb`, `faiss`, `qdrant`, and `sqlite-vec` are all absent). Cold namespaces rest in S3, Cloudflare R2, MinIO, or local disk for pennies per gigabyte; active namespaces inflate on demand through a **3-tier elastic cache** (parsed 64B-aligned Tier-1 RAM LRU → `256 KiB` NVMe chunk cache → bounded hedged Object Storage) using strictly bounded HTTP `Range` reads.
 
 ### The 30-Second Summary (TL;DR)
 
 If you are not a database engineer, here is the entire idea in three sentences:
 
 - **The problem:** Most AI search databases keep *every* customer's data loaded in expensive server memory (RAM) 24/7—even though 99% of workspaces, codebases, or knowledge bases are sitting idle at any given second.
-- **How Floe flips it:** Floe stores all data cheaply in ordinary cloud file buckets (like AWS S3 or Cloudflare R2, costing pennies per gigabyte) with no complex cluster-coordination software. When someone searches, Floe downloads **only the 1–2% slice of the file it actually needs**, caches that slice on fast local SSD and memory so follow-up searches feel instant (~4–12 milliseconds), and lets it cool back down when the user leaves.
-- **What else it does:** It combines AI meaning search (vectors), exact keyword search (like `Ctrl+F` ranked by relevance), metadata filtering (like "only files from user X"), and instant zero-copy "branches" (like `git branch` for your search index)—all built from scratch in Rust.
+- **How Floe flips it:** Floe stores all data cheaply in ordinary cloud file buckets (like AWS S3 or Cloudflare R2, costing pennies per gigabyte) with no complex cluster-coordination software. When someone searches, Floe downloads **only the 1.7%–3.5% slice of the file it actually needs** (using hedged reads to tame cloud tail spikes), caches that slice on fast local SSD and pre-parsed memory so follow-up searches feel instant (**`0.28–0.70 ms`**), and lets it cool back down when the user leaves.
+- **What else it does:** It combines AI meaning search (vectors), exact keyword search (BM25), extreme-selectivity metadata filtering, weighted hybrid fusion, and instant zero-copy "branches" (like `git branch` for your search index)—all built from scratch in Rust.
 
-Here are the headline results measured on an **Apple M4 Max** (`rustc 1.100.1`), simulating realistic **`40 ms` cloud storage network latency** so local tests cannot cheat (raw data archived in [`docs/bench_data/`](https://github.com/richardyliu/Floe/tree/main/docs/bench_data/)):
+Here are the headline `v0.8` results measured on an **Apple M4 Max** (`14` cores, `36 GiB` RAM), across live **AWS S3 (`us-east-2`)**, live **Cloudflare R2 (`auto`)**, and local `40 ms` synthetic cloud-physics suites (raw data archived in [`paper/data/`](https://github.com/richardyliu/FloeDB/tree/main/paper/data/) and [`docs/bench_data/`](https://github.com/richardyliu/FloeDB/tree/main/docs/bench_data/)):
 
-| What It Means in Plain English | Verified Measured Result | Technical Detail & Raw Data |
+| What It Means in Plain English | Verified `v0.8` Measured Result | Technical Detail & Raw Data |
 | :--- | :--- | :--- |
-| **Up to 96%–99.5% cheaper cloud bills** | Storing 1 billion AI embeddings drops from **`$32,187/mo`** (always-on RAM) to **`$161.54/mo`** (cold serverless S3) or **`$1,295.95/mo`** (warm SSD + compressed RAM) | 768d vectors, 10M queries/mo ([`step6_final.json`](https://github.com/richardyliu/Floe/blob/main/docs/bench_data/step6_final.json)) |
-| **Cold-to-instant speedups (91× faster)** | First wake-up from cold cloud storage takes **`405 ms`**; repeat queries drop to **`11.6 ms`** on local SSD and **`4.44 ms`** in memory | 500k vectors, 40 ms simulated S3 RTT ([`step3_pufferfish.json`](https://github.com/richardyliu/Floe/blob/main/docs/bench_data/step3_pufferfish.json)) |
-| **Real-world search accuracy (not toy data)** | Finds **95.4%–98.1%** of the exact top-10 matches across **1,000,000 real images** while downloading only **1.2%–1.7%** of the dataset | TEXMEX SIFT-1M (`1M × 128d` L2), `0` full-file downloads ([`v07_real_bench.json`](https://github.com/richardyliu/Floe/blob/main/docs/bench_data/v07_real_bench.json)) |
-| **51× less network traffic & ~20× smaller memory** | Compressing vectors down to 1 bit per dimension shrinks memory **18×–22×**; fetching only relevant slices cut cold reads from **`14.02 MB → 274.8 KB`** and sped up warm SSD queries **3.7×** (`39.4 → 10.6 ms`) | 1-bit RaBitQ + hand-written CPU SIMD (`4.4×–9.8×` faster) ([`v07_bq_comparison.json`](https://github.com/richardyliu/Floe/blob/main/docs/bench_data/v07_bq_comparison.json), [`step4_bq_simd.json`](https://github.com/richardyliu/Floe/blob/main/docs/bench_data/step4_bq_simd.json)) |
-| **Fast updates without rebuilding everything** | Adding/deleting data rewrites only **`5.5%`** of the index per update (**18.3× less write traffic** than monolithic files), reusing **97.5%** of unchanged data untouched | Cluster-sharded SPFresh on 200k SIFT-1M, `0` full rebuilds ([`v07_spfresh_wa.json`](https://github.com/richardyliu/Floe/blob/main/docs/bench_data/v07_spfresh_wa.json)) |
-| **No lost writes under heavy concurrency** | **64 simultaneous writers** commit **`2,177 writes/sec`** by batching requests (`48×` fewer cloud writes) with **`0` lost writes** and zero coordination servers | Group-commit WAL + S3 conditional CAS ([`step1_wal.json`](https://github.com/richardyliu/Floe/blob/main/docs/bench_data/step1_wal.json)) |
-| **Immune to sudden traffic spikes** | **50 users searching the same cold workspace simultaneously** trigger only **`1×`** the cloud download—not `50×` (`2,793` duplicate reads merged) | Per-chunk Singleflight deduplication ([`step3_pufferfish.json`](https://github.com/richardyliu/Floe/blob/main/docs/bench_data/step3_pufferfish.json)) |
-| **Exact keyword + strict filter search** | Keyword ranking matches exact textbook math (`0.00e0` error) reading **`1.48%`** of data; strict **1% filters** keep **100%** accuracy while skipping 221 irrelevant groups | BM25 Block-Max WAND + Roaring Bitmaps ([`step5_hybrid.json`](https://github.com/richardyliu/Floe/blob/main/docs/bench_data/step5_hybrid.json)) |
-| **Instant `git branch` for a 1M-doc index** | Forking a 1,000,000-document workspace takes **`10.9 ms`** and copies **`0 bytes`** of data (`635 B` pointer file), with crash-safe background cleanup | Copy-on-Write branching + fail-closed GC ([`step6_final.json`](https://github.com/richardyliu/Floe/blob/main/docs/bench_data/step6_final.json), [`v07_real_bench.json`](https://github.com/richardyliu/Floe/blob/main/docs/bench_data/v07_real_bench.json)) |
+| **Sub-millisecond search on real SIFT-1M & GIST-960d** | **SIFT-1M (`1M × 128d`):** **`0.9604` R@10** at **`0.50 ms`** Hot RAM (`1,969 QPS`, `27.9 s` build, `1.67%` postings) · **GIST-960d (`200k × 960d`):** **`0.9800` R@10** at **`0.70 ms`** Hot RAM (`15.7 s` build, **`3.2×` faster than `hnswlib`**!) | Parsed Tier-1 RAM (`Arc<ParsedClusterBlock>`) + subsampled GEMM K-Means + v2.1 FP16 centroids ([`sift1m_multirepeat.json`](https://github.com/richardyliu/FloeDB/blob/main/paper/data/sift1m_multirepeat.json), [`highdim_gist.json`](https://github.com/richardyliu/FloeDB/blob/main/paper/data/highdim_gist.json), [`baselines_gist.csv`](https://github.com/richardyliu/FloeDB/blob/main/paper/data/baselines_gist.csv)) |
+| **Verified on live AWS S3 & Cloudflare R2** | **AWS S3 (`us-east-2`):** **`48.0 ops/s`** pipelined CAS, **`0.28–0.42 ms`** Hot(E), `2.99–5.93 ms` Warm(E), `5.41%` SPFresh WA · **R2 (`auto`):** `17.2 ops/s` CAS, **`0.31–0.47 ms`** Hot(E), `2.98–5.05 ms` Warm(E), `5.41%` WA | Live WAN 500k SIFT-1M (`K=2048`), `0` lost writes, `0` immutability violations ([`real_cloud_s3.json`](https://github.com/richardyliu/FloeDB/blob/main/paper/data/real_cloud_s3.json), [`real_cloud_r2.json`](https://github.com/richardyliu/FloeDB/blob/main/paper/data/real_cloud_r2.json)) |
+| **Tames cloud tail spikes & doubles WAL throughput** | **Bounded hedged range reads:** **`-27.3%` Cold p99** (`956.1 → 695.2 ms` at `5.55%` extra GETs) · **Pipelined 1-RTT WAL:** **`1.95×` throughput** (`22.49 → 43.91 ops/s` at 40 ms RTT, `0` conflicts) | Strictly immutable-key hedging (`<= 10%` cap) + speculative `tokio::join!` WAL pipelining ([`v08_hedge_bench.json`](https://github.com/richardyliu/FloeDB/blob/main/paper/data/v08_hedge_bench.json), [`v08_wal_bench.json`](https://github.com/richardyliu/FloeDB/blob/main/paper/data/v08_wal_bench.json)) |
+| **21.2× lower compaction reads & 5.4%–6.5% WA** | Incremental SPFresh reads only **`4.66%–4.77%`** of prior `.pst` files (**21.2× reduction**) and writes **`5.41%–6.47%`/round** with **`0` global K-Means rebuilds** (`0.9500` R@10) | `doc_locator_map.bin` (`FLOELOC1` v2 prefix+LEB128) + cross-branch Theorem 3 GC ([`v08_spfresh_bench.json`](https://github.com/richardyliu/FloeDB/blob/main/paper/data/v08_spfresh_bench.json)) |
+| **Extreme-selectivity filters & real BEIR FiQA hybrid** | **`0.1%` filters:** **`0.999` R@10** (uniform, `82.6%` pruned, `3.59%` pst) and **`1.000` R@10** (clustered, `99.9%` pruned, `0.10%` pst) · **BEIR FiQA (`648` qrels):** Weighted RRF hits **`0.4777` R@10** (`0.3851` nDCG@10) | Cardinality-aware `dynamic_n_probe` + deferred-payload `0.75/0.25` weighted RRF ([`ablations_filter_selectivity.json`](https://github.com/richardyliu/FloeDB/blob/main/paper/data/ablations_filter_selectivity.json), [`beir_fiqa_hybrid.json`](https://github.com/richardyliu/FloeDB/blob/main/paper/data/beir_fiqa_hybrid.json)) |
+| **Up to 96%–99.5% cheaper cloud bills** | Storing 1 billion 768d embeddings drops from **`$32,187/mo`** (always-on RAM) to **`$161.54/mo`** (cold serverless S3) or **`$1,295.95/mo`** (warm R2 + NVMe + 1-bit BQ RAM) | 768d vectors, 10M queries/mo, 21.9× RaBitQ compression ([`step6_final.json`](https://github.com/richardyliu/FloeDB/blob/main/docs/bench_data/step6_final.json)) |
+| **Immune to traffic spikes & instant `git branch`** | **50 concurrent cold queries:** **`1.0000×`** download amplification (`2,793` coalesced waits) · **1M-doc CoW branch:** **`10.9 ms` p50**, **`0 B`** copied | Cancellation-safe Singleflight + <em>O</em>(1) manifest branching ([`step3_pufferfish.json`](https://github.com/richardyliu/FloeDB/blob/main/docs/bench_data/step3_pufferfish.json), [`step6_final.json`](https://github.com/richardyliu/FloeDB/blob/main/docs/bench_data/step6_final.json)) |
 
-*From Section 2 onward, this post dives deep into the systems engineering: exact byte layouts, Rust SIMD code, cloud network physics, real bugs we hit, and the honest gaps still separating Floe from production commercial systems.*
+*From Section 2 onward, this post dives deep into the systems engineering: exact byte layouts, Rust SIMD code, cloud network physics, real bugs we hit across `v0.1`–`v0.8`, head-to-head baselines, and the honest gaps still separating Floe from planetary-scale commercial services.*
 
 ---
 
@@ -84,30 +82,30 @@ Floe separates **durable state** (an S3/R2/MinIO bucket) from **disposable, stat
   <figcaption>Floe Architecture: Object Storage as Single Source of Truth</figcaption>
 </figure>
 
-### Workspace Layout (12 Crates, 48,661 Rust LOC)
+### Workspace Layout (12 Crates, 70,033 Rust LOC across 80 `.rs` files)
 
-Before writing implementation code, we froze three contract specifications—[`spec_storage_format.md`](https://github.com/richardyliu/Floe/blob/main/docs/spec_storage_format.md), [`spec_traits.md`](https://github.com/richardyliu/Floe/blob/main/docs/spec_traits.md), and [`spec_invariants.md`](https://github.com/richardyliu/Floe/blob/main/docs/spec_invariants.md)—and split the workspace into 12 focused crates:
+Before writing implementation code, we froze three contract specifications—[`spec_storage_format.md`](https://github.com/richardyliu/FloeDB/blob/main/docs/spec_storage_format.md), [`spec_traits.md`](https://github.com/richardyliu/FloeDB/blob/main/docs/spec_traits.md), and [`spec_invariants.md`](https://github.com/richardyliu/FloeDB/blob/main/docs/spec_invariants.md)—and split the workspace into 12 focused crates (`61,032` src + `9,001` integration tests as of `v0.8`):
 
 | Crate | LOC | Responsibility |
 | :--- | ---: | :--- |
-| `floe-core` | 1,240 | Domain types, schema, filter AST, slicing-by-8 Castagnoli CRC-32C, wire framing (`v1` & `v2`), WAL codec |
-| `floe-storage` | 1,265 | `ObjectStore` trait, `InMemoryObjectStore`, lock-striped `LocalFsObjectStore`, `RemoteObjectStore` (`object_store 0.14`), `InstrumentedObjectStore` |
-| `floe-wal` | 3,099 | `ObjectStoreManifestStore`, `GroupCommitWalWriter`, `WalReader`, <em>O</em>(1) CoW branching, fail-closed cross-branch `gc_sweep` |
-| `floe-cache` | 1,295 | `TieredCacheObjectStore`, `ByteBoundedLru`, `NvmeChunkStore` (CRC-32C trailers + atomic rename), `watch`-based Singleflight |
-| `floe-index-vec` | 9,156 | K-Means++, SoA binary codecs (`v1`/`v2`), RaBitQ 1-bit BQ + 4-bit query planes, ARM64 NEON / x86_64 AVX2 SIMD kernels, SPFresh split/merge |
-| `floe-index-fts` | 2,911 | Deterministic tokenizer, Robertson/Lucene BM25 (`k1=1.2, b=0.75`), 128-doc LEB128 blocks, Block-Max WAND range-read executor |
-| `floe-filter` | 3,010 | `attrs.bin` Wave-1 numeric/bool/`StringBloom256` summaries, Wave-2 Roaring Bitmaps + columnar arrays, tri-state evaluator |
-| `floe-indexer` | 2,062 | Async `BackgroundIndexer`, WAL compaction, incremental SPFresh publisher, CAS manifest flip with concurrent WAL preservation |
-| `floe-query` | 4,115 | 3-wave query planner, strong WAL+tombstone merger, filtered dynamic `n_probe`, RRF (`k=60`) and weighted hybrid fusion |
+| `floe-core` | 1,251 | Domain types, schema, filter AST, slicing-by-8 Castagnoli CRC-32C, wire framing (`v1`/`v2`/`v2.1`), WAL codec |
+| `floe-storage` | 2,180 | `ObjectStore` trait, `InMemoryObjectStore`, lock-striped `LocalFsObjectStore`, `RemoteObjectStore`, bounded cancellation-safe `HedgedObjectStore`, `InstrumentedObjectStore` |
+| `floe-wal` | 3,986 | `ObjectStoreManifestStore`, pipelined 1-RTT `GroupCommitWalWriter`, `WalReader`, <em>O</em>(1) CoW branching, fail-closed cross-branch `gc_sweep` (incl. `doc_locator_map.bin`) |
+| `floe-cache` | 1,562 | `TieredCacheObjectStore` (`256 KiB` chunks, 64B-aligned Tier-1 buffers), `ByteBoundedLru`, `NvmeChunkStore`, `watch`-based Singleflight |
+| `floe-index-vec` | 14,472 | Subsampled GEMM K-Means (`matrixmultiply`), v2.1 FP16 centroids, `ParsedBlockCache` (768 MiB LRU), RaBitQ 1-bit BQ + 4-bit NEON/AVX2 SIMD, selective-load SPFresh (`doc_locator_map.bin`) |
+| `floe-index-fts` | 3,670 | Deterministic tokenizer, Robertson/Lucene BM25 (`k1=1.2, b=0.75`), 128-doc LEB128 blocks, Block-Max WAND range-read executor sharing `ParsedBlockCache` |
+| `floe-filter` | 3,280 | `attrs.bin` Wave-1 numeric/bool/`StringBloom256` summaries, Wave-2 Roaring Bitmaps, cardinality-aware `dynamic_n_probe`, tri-state evaluator |
+| `floe-indexer` | 2,894 | Async `BackgroundIndexer`, WAL compaction, selective-load SPFresh publisher emitting `doc_locator_map.bin`, CAS manifest flip |
+| `floe-query` | 5,606 | 3-wave query planner, strong WAL+tombstone merger, filtered `dynamic_n_probe`, deferred-payload weighted Hybrid RRF (`0.75/0.25`) |
 | `floe-router` | 838 | Stateless 64-bit Rendezvous (HRW) router, active `/health` probes, immediate 5xx/transport failover |
 | `floe-server` | 3,311 | Axum HTTP REST API, Prometheus `/metrics`, stdio MCP server, pluggable `Embedder` (`hash`, `ollama`, `openai-compat`) |
-| `floe-bench` | 16,359 | End-to-end benchmarks (`step1`–`step6`, `v07-real-bench`), TEXMEX SIFT-1M loader, black-box adversarial gate tests |
+| `floe-bench` | 26,983 | `17,982` src + `9,001` integration tests: SIFT-1M, GIST-960d, BEIR FiQA, live S3/R2, ablations, `v08-hedge/wal/spfresh-bench`, adversarial QA gates |
 
 ### Why We Built `InstrumentedObjectStore` and 10 Hard Invariants
 
 Local NVMe tests lie constantly about object-storage engines. On a laptop SSD, accidentally downloading a 55 MB `postings.bin` file takes 12 ms—so your unit tests pass while your production S3 bill explodes and cold p99 hits 3 seconds.
 
-To eliminate that blind spot, we wrote **`InstrumentedObjectStore<S>`** ([`crates/floe-storage/src/instrumented.rs`](https://github.com/richardyliu/Floe/blob/main/crates/floe-storage/src/instrumented.rs#L42-L230)) on day one and enforced **10 non-negotiable architectural invariants** inside automated black-box QA gates:
+To eliminate that blind spot, we wrote **`InstrumentedObjectStore<S>`** ([`crates/floe-storage/src/instrumented.rs`](https://github.com/richardyliu/FloeDB/blob/main/crates/floe-storage/src/instrumented.rs#L42-L230)) on day one and enforced **10 non-negotiable architectural invariants** inside automated black-box QA gates:
 
 1. **Strict Object Immutability:** `InstrumentedObjectStore` intercepts every `put()` and `put_if_match()`. Any overwrite attempt against `*/wal/*`, `*/indexes/*`, or `*/clusters/*` increments `immutability_violations` and fails the call immediately. Because data objects never mutate, caches never need data invalidation.
 2. **Atomic CAS-Only Coordination:** Zero Raft/ZooKeeper/Kafka. Only `manifest.json` mutates, exclusively via `put_if_not_exists` / `put_if_match` with monotonic `generation` increments.
@@ -128,7 +126,7 @@ To eliminate that blind spot, we wrote **`InstrumentedObjectStore<S>`** ([`crate
 
 Every namespace lives under `namespaces/<namespace_id>/`. Exactly one object—`manifest.json`—is mutable. It holds `generation` (monotonic `u64`), `latest_wal_seq`, `indexed_wal_seq`, the namespace `schema`, an optional `active_index` pointer, `parent_branch` metadata, the list of unindexed `wal_files`, and `retained_indexes`/`retained_wals` awaiting GC TTL expiry.
 
-In [`crates/floe-storage/src/remote.rs`](https://github.com/richardyliu/Floe/blob/main/crates/floe-storage/src/remote.rs#L126-L170), Floe maps its conditional writes directly onto `object_store 0.14` primitives—which translate cleanly to S3/R2/MinIO `If-None-Match: *` and `If-Match: <etag>`:
+In [`crates/floe-storage/src/remote.rs`](https://github.com/richardyliu/FloeDB/blob/main/crates/floe-storage/src/remote.rs#L126-L170), Floe maps its conditional writes directly onto `object_store 0.14` primitives—which translate cleanly to S3/R2/MinIO `If-None-Match: *` and `If-Match: <etag>`:
 
 ```rust
 // crates/floe-storage/src/remote.rs
@@ -166,14 +164,14 @@ async fn put_if_match(&self, key: &str, bytes: Bytes, expected_etag: &str) -> Re
 
 Before we even built an index, two real bugs surfaced during Step 1 review and chaos testing:
 
-1. **`crc32fast` is IEEE CRC-32, not Castagnoli CRC-32C.** Our wire spec mandated Castagnoli CRC-32C (`0x82F63B78`, matching NVMe/S3/RocksDB hardware checksums), but `crc32fast` computes IEEE CRC-32 (`0xEDB88320`). We replaced it with a pure-Rust slicing-by-8 Castagnoli implementation in [`crates/floe-core/src/codec/crc32c.rs`](https://github.com/richardyliu/Floe/blob/main/crates/floe-core/src/codec/crc32c.rs) verified against the RFC 3720 test vector (`crc32c(b"123456789") == 0xE306_9283`).
-2. **Orphaned WAL segment overwrite races.** Suppose two writers observe `latest_wal_seq = N` and race to write `wal/<N+1>.wal`. If writer A writes `wal/<N+1>.wal` and crashes before updating `manifest.json`, and writer B blindly issues an unconditional `put()` to `wal/<N+1>.wal`, it silently overwrites an immutable key—violating Invariant 1. In [`crates/floe-wal/src/writer.rs`](https://github.com/richardyliu/Floe/blob/main/crates/floe-wal/src/writer.rs#L296-L320), every WAL segment is written strictly with `put_if_not_exists`; on `PreconditionFailed`, the writer advances `min_next_seq = candidate_seq.saturating_add(1)` and retries at `manifest.latest_wal_seq.saturating_add(1).max(min_next_seq)`. Orphaned `.wal` files are left untouched and reaped safely after `retention_ttl` by `gc_sweep`.
+1. **`crc32fast` is IEEE CRC-32, not Castagnoli CRC-32C.** Our wire spec mandated Castagnoli CRC-32C (`0x82F63B78`, matching NVMe/S3/RocksDB hardware checksums), but `crc32fast` computes IEEE CRC-32 (`0xEDB88320`). We replaced it with a pure-Rust slicing-by-8 Castagnoli implementation in [`crates/floe-core/src/codec/crc32c.rs`](https://github.com/richardyliu/FloeDB/blob/main/crates/floe-core/src/codec/crc32c.rs) verified against the RFC 3720 test vector (`crc32c(b"123456789") == 0xE306_9283`).
+2. **Orphaned WAL segment overwrite races.** Suppose two writers observe `latest_wal_seq = N` and race to write `wal/<N+1>.wal`. If writer A writes `wal/<N+1>.wal` and crashes before updating `manifest.json`, and writer B blindly issues an unconditional `put()` to `wal/<N+1>.wal`, it silently overwrites an immutable key—violating Invariant 1. In [`crates/floe-wal/src/writer.rs`](https://github.com/richardyliu/FloeDB/blob/main/crates/floe-wal/src/writer.rs#L296-L320), every WAL segment is written strictly with `put_if_not_exists`; on `PreconditionFailed`, the writer advances `min_next_seq = candidate_seq.saturating_add(1)` and retries at `manifest.latest_wal_seq.saturating_add(1).max(min_next_seq)`. Orphaned `.wal` files are left untouched and reaped safely after `retention_ttl` by `gc_sweep`.
 
 ### Why Group Commit Matters: 29.5× Throughput Difference
 
 Issuing one S3 `PUT` per client write is a disaster: at 40 ms RTT you cap out at 25 writes/s per namespace, pay `$0.005` per 1,000 PUTs, and drown in `manifest.json` CAS retries under concurrency.
 
-`GroupCommitWalWriter` ([`crates/floe-wal/src/writer.rs`](https://github.com/richardyliu/Floe/blob/main/crates/floe-wal/src/writer.rs#L213-L253)) attaches a per-namespace `NamespaceBatcher` that coalesces concurrent `append_batch` callers for a `2 ms` window (up to `max_batch_ops = 4096`), serializes them into a single `FLOEWAL1` binary segment (with per-record `record_crc32c` and trailing file CRC-32C footer), writes it via `put_if_not_exists`, commits `manifest.json` via `put_if_match`, and fans out the committed `WalSeq` to every waiting caller over a `tokio::sync::oneshot` channel.
+`GroupCommitWalWriter` ([`crates/floe-wal/src/writer.rs`](https://github.com/richardyliu/FloeDB/blob/main/crates/floe-wal/src/writer.rs#L213-L253)) attaches a per-namespace `NamespaceBatcher` that coalesces concurrent `append_batch` callers for a `2 ms` window (up to `max_batch_ops = 4096`), serializes them into a single `FLOEWAL1` binary segment (with per-record `record_crc32c` and trailing file CRC-32C footer), writes it via `put_if_not_exists`, commits `manifest.json` via `put_if_match`, and fans out the committed `WalSeq` to every waiting caller over a `tokio::sync::oneshot` channel.
 
 We benchmarked **64 concurrent writers issuing 10,000 mixed operations** (6,558 upserts, 2,286 overwrites, 1,156 deletes → 5,402 live docs) on `LocalFsObjectStore` with `sync_all()` per write (`docs/bench_data/step1_wal.json`):
 
@@ -197,7 +195,7 @@ One subtle edge case bit us immediately when we added IVF indexing in Step 2: **
 In Step 1, scanning 10 WAL files brute-force over just 10,000 `128d` vectors at 40 ms synthetic RTT took **`135.94 ms` p50** and transferred **5.52 MB (100% of the corpus)** per query. To scale to 1M+ vectors over object storage, the index must minimize **sequential RTT waves** and transfer only a tiny slice of the dataset per query.
 
 Centroid-based IVF (Inverted File) maps naturally onto HTTP `Range` requests:
-- Partition the vector space into <em>K</em> clusters (initially via seeded K-Means++ + `rayon`-parallel Lloyd iterations in [`crates/floe-index-vec/src/kmeans.rs`](https://github.com/richardyliu/Floe/blob/main/crates/floe-index-vec/src/kmeans.rs)).
+- Partition the vector space into <em>K</em> clusters (initially via seeded K-Means++ + `rayon`-parallel Lloyd iterations in [`crates/floe-index-vec/src/kmeans.rs`](https://github.com/richardyliu/FloeDB/blob/main/crates/floe-index-vec/src/kmeans.rs)).
 - Pack all <em>K</em> centroids and an exact byte-range directory into a single compact `centroids.bin` file fetched in Wave 1.
 - Store every cluster's documents in a contiguous, self-contained **Struct-of-Arrays (SoA)** block so any probed cluster can be fetched in a single parallel `get_range` call.
 
@@ -227,7 +225,7 @@ Each cluster postings block—either sliced out of monolithic `postings.bin` (`v
 
 One subtle systems trap with Rust `bytes::Bytes`: even if you pad `vectors` to a 64-byte offset *inside* a cluster block, the heap buffer returned by `get_range` or reassembled across 128 KiB cache chunks is **not guaranteed to start on a 4-byte boundary**. Blindly casting `&[u8]` to `&[f32]` via `from_raw_parts` is undefined behavior.
 
-In [`crates/floe-index-vec/src/format.rs`](https://github.com/richardyliu/Floe/blob/main/crates/floe-index-vec/src/format.rs#L1380-L1452), `ClusterBlockSlice::score_top_k` checks alignment safely at runtime via `slice::align_to::<f32>()`, uses the SIMD zero-copy path whenever aligned, falls back to stack-buffer `f32::from_le_bytes` copying otherwise, and maintains a bounded `top_k` min-heap so `doc_id` UTF-8 strings and JSON payloads are **never parsed for losing candidates**:
+In [`crates/floe-index-vec/src/format.rs`](https://github.com/richardyliu/FloeDB/blob/main/crates/floe-index-vec/src/format.rs#L1380-L1452), `ClusterBlockSlice::score_top_k` checks alignment safely at runtime via `slice::align_to::<f32>()`, uses the SIMD zero-copy path whenever aligned, falls back to stack-buffer `f32::from_le_bytes` copying otherwise, and maintains a bounded `top_k` min-heap so `doc_id` UTF-8 strings and JSON payloads are **never parsed for losing candidates**:
 
 ```rust
 // crates/floe-index-vec/src/format.rs (lines 1399-1450, trimmed)
@@ -254,9 +252,9 @@ for slot in candidate_slots {
 }
 ```
 
-On the network side, [`crates/floe-index-vec/src/reader.rs`](https://github.com/richardyliu/Floe/blob/main/crates/floe-index-vec/src/reader.rs#L479-L497) resolves each probed cluster's object key (`*.pst` or `postings.bin`) and byte range from `centroids.bin`, then fans out all range reads concurrently in a single RTT wave via `futures::future::try_join_all`.
+On the network side, [`crates/floe-index-vec/src/reader.rs`](https://github.com/richardyliu/FloeDB/blob/main/crates/floe-index-vec/src/reader.rs#L479-L497) resolves each probed cluster's object key (`*.pst` or `postings.bin`) and byte range from `centroids.bin`, then fans out all range reads concurrently in a single RTT wave via `futures::future::try_join_all`.
 
-On our initial Step 2 benchmark (`100,000 × 128d` Cosine, `K = 781`, `40 ms` synthetic RTT, [`docs/bench_data/step2_ivf_curve.json`](https://github.com/richardyliu/Floe/blob/main/docs/bench_data/step2_ivf_curve.json)), cold queries stayed glued right around `3 × 40 ms = 120 ms` + local compute while reading a tiny fraction of the 55.48 MB `postings.bin`:
+On our initial Step 2 benchmark (`100,000 × 128d` Cosine, `K = 781`, `40 ms` synthetic RTT, [`docs/bench_data/step2_ivf_curve.json`](https://github.com/richardyliu/FloeDB/blob/main/docs/bench_data/step2_ivf_curve.json)), cold queries stayed glued right around `3 × 40 ms = 120 ms` + local compute while reading a tiny fraction of the 55.48 MB `postings.bin`:
 
 | `n_probe` | Cold p50 (ms) | Cold p99 (ms) | Obj-Store RTTs | `get_range` Calls | `postings.bin` Read |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -277,13 +275,13 @@ Because Invariant 1 guarantees that every WAL segment, index file, and cluster b
 
 ### Three-Tier Architecture (`floe-cache` + `floe-router`)
 
-`TieredCacheObjectStore<S>` ([`crates/floe-cache/src/tiered.rs`](https://github.com/richardyliu/Floe/blob/main/crates/floe-cache/src/tiered.rs#L82-L326)) wraps any `ObjectStore` transparently behind three tiers:
+`TieredCacheObjectStore<S>` ([`crates/floe-cache/src/tiered.rs`](https://github.com/richardyliu/FloeDB/blob/main/crates/floe-cache/src/tiered.rs#L82-L326)) wraps any `ObjectStore` transparently behind three tiers:
 
-1. **Tier 1 — RAM `ByteBoundedLru`** ([`crates/floe-cache/src/lru.rs`](https://github.com/richardyliu/Floe/blob/main/crates/floe-cache/src/lru.rs)): Byte-capacity-bounded concurrent LRU holding hot `centroids.bin`, BQ blocks, and recently scanned cluster chunks.
-2. **Tier 2 — Local NVMe Chunk Cache (`NvmeChunkStore`)** ([`crates/floe-cache/src/nvme.rs`](https://github.com/richardyliu/Floe/blob/main/crates/floe-cache/src/nvme.rs)): Splits range reads along aligned `128 KiB` boundaries (`split_range`) and stores each chunk in a flat 128-bit FNV-1a-hashed `.chunk` file prefixed with magic `FCK1` + key/bounds metadata and suffixed with a Castagnoli CRC-32C trailer. Writes use temp-file + `sync_data` + atomic `rename`; corrupt or truncated chunks on disk are deleted and treated as clean cache misses (auto-healing from S3).
+1. **Tier 1 — RAM `ByteBoundedLru`** ([`crates/floe-cache/src/lru.rs`](https://github.com/richardyliu/FloeDB/blob/main/crates/floe-cache/src/lru.rs)): Byte-capacity-bounded concurrent LRU holding hot `centroids.bin`, BQ blocks, and recently scanned cluster chunks.
+2. **Tier 2 — Local NVMe Chunk Cache (`NvmeChunkStore`)** ([`crates/floe-cache/src/nvme.rs`](https://github.com/richardyliu/FloeDB/blob/main/crates/floe-cache/src/nvme.rs)): Splits range reads along aligned `128 KiB` boundaries (`split_range`) and stores each chunk in a flat 128-bit FNV-1a-hashed `.chunk` file prefixed with magic `FCK1` + key/bounds metadata and suffixed with a Castagnoli CRC-32C trailer. Writes use temp-file + `sync_data` + atomic `rename`; corrupt or truncated chunks on disk are deleted and treated as clean cache misses (auto-healing from S3).
 3. **Tier 3 — Object Storage + Cancellation-Safe Singleflight:** On a RAM+NVMe miss, callers race on a `DashMap<CacheKey, Arc<InFlightSlot>>` holding a `tokio::sync::watch::Sender`. One leader fetches from S3, populates NVMe and RAM, removes the slot, and broadcasts the `Bytes` to all waiting followers. A RAII `SingleflightLeaderGuard` implements `Drop` so if the leader task is cancelled mid-flight (e.g., client HTTP disconnect), the entry is immediately removed and followers receive an error instead of hanging forever.
 
-To maximize cache hit rates across multiple stateless query nodes, `RendezvousRouter` ([`crates/floe-router/src/rendezvous.rs`](https://github.com/richardyliu/Floe/blob/main/crates/floe-router/src/rendezvous.rs#L54-L127)) hashes `(node_id, namespace_id)` with FNV-1a + SplitMix64 avalanche mixing (Highest Random Weight). Every request for `namespace_id` lands on the same warm node; if that node dies or returns `5xx`, the router immediately fails over to the next highest-weight healthy node (`0` errors across 10 pre-kill + 20 post-kill queries in Step 3's 3-node failover test).
+To maximize cache hit rates across multiple stateless query nodes, `RendezvousRouter` ([`crates/floe-router/src/rendezvous.rs`](https://github.com/richardyliu/FloeDB/blob/main/crates/floe-router/src/rendezvous.rs#L54-L127)) hashes `(node_id, namespace_id)` with FNV-1a + SplitMix64 avalanche mixing (Highest Random Weight). Every request for `namespace_id` lands on the same warm node; if that node dies or returns `5xx`, the router immediately fails over to the next highest-weight healthy node (`0` errors across 10 pre-kill + 20 post-kill queries in Step 3's 3-node failover test).
 
 ### The Latency Staircase & Lazy Payload Decoding
 
@@ -296,7 +294,7 @@ When we first ran the Step 3 benchmark on **500,000 × 128d vectors** (`K = 1,02
   <figcaption>Floe 3-Tier Elastic Cache Staircase and Singleflight Coalescing</figcaption>
 </figure>
 
-Walking through the exact measurements from [`docs/bench_data/step3_pufferfish.json`](https://github.com/richardyliu/Floe/blob/main/docs/bench_data/step3_pufferfish.json):
+*Figure 1a shows the live `v0.8` 3-tier staircase on **AWS S3 (`us-east-2`)** and **Cloudflare R2 (`auto`)** (`500k` SIFT-1M, `K=2,048`, `n_probe=64`, `0.971` R@10, `256 KiB` chunks + parsed Tier-1 RAM): Cold `835 / 1,498 ms` → Warm(E) `5.05 / 5.93 ms` → Hot(E) **`0.47 / 0.42 ms`** (**`1,767×–3,594×`** speedup). Below is our earlier Step 3 local synthetic staircase (`40 ms` RTT, `128 KiB` chunks, [`docs/bench_data/step3_pufferfish.json`](https://github.com/richardyliu/FloeDB/blob/main/docs/bench_data/step3_pufferfish.json)) alongside Figure 1b's 50-way Singleflight burst:*
 
 | Tier & Consistency (`500k × 128d`, `n_probe=16`, `40 ms` RTT) | p50 (ms) | p95 (ms) | p99 (ms) | Obj-Store RTTs | Obj-Store Bytes |
 | :--- | ---: | ---: | ---: | ---: | ---: |
@@ -314,7 +312,7 @@ In the right panel of Figure 1, firing **50 simultaneous cold queries** against 
 
 <h2 id="rabitq-simd">6. RaBitQ 1-Bit Quantization, Hand-Written SIMD & Range-Read BQ (<code>v0.4</code> + <code>v0.7</code>)</h2>
 
-At 768 dimensions (3,072 bytes/vector), fetching full FP32 `postings.bin` blocks for 32–64 probed clusters still pushes tens of megabytes per query and eats RAM cache capacity quickly. In `v0.4`, we implemented **RaBitQ-inspired 1-bit Binary Quantization** ([`crates/floe-index-vec/src/bq.rs`](https://github.com/richardyliu/Floe/blob/main/crates/floe-index-vec/src/bq.rs)) paired with hand-written ARM64 NEON and x86_64 AVX2/FMA SIMD kernels ([`crates/floe-index-vec/src/simd.rs`](https://github.com/richardyliu/Floe/blob/main/crates/floe-index-vec/src/simd.rs)).
+At 768 dimensions (3,072 bytes/vector), fetching full FP32 `postings.bin` blocks for 32–64 probed clusters still pushes tens of megabytes per query and eats RAM cache capacity quickly. In `v0.4`, we implemented **RaBitQ-inspired 1-bit Binary Quantization** ([`crates/floe-index-vec/src/bq.rs`](https://github.com/richardyliu/FloeDB/blob/main/crates/floe-index-vec/src/bq.rs)) paired with hand-written ARM64 NEON and x86_64 AVX2/FMA SIMD kernels ([`crates/floe-index-vec/src/simd.rs`](https://github.com/richardyliu/FloeDB/blob/main/crates/floe-index-vec/src/simd.rs)).
 
 ### The Math & Intuition Behind Floe's RaBitQ Quantizer
 
@@ -343,7 +341,7 @@ That single change lifted streaming SPFresh Recall@10 from `0.7720` to **`0.9520
 
 ### Hand-Written NEON SIMD Kernel (`simd.rs`)
 
-Because `words_per_vec == 2` (128 bits = one 16-byte NEON register) had high per-vector reduction overhead (`3.53×` on our first attempt), we wrote a 4-vector unrolled NEON kernel in [`crates/floe-index-vec/src/simd.rs`](https://github.com/richardyliu/Floe/blob/main/crates/floe-index-vec/src/simd.rs#L1104-L1157) that keeps live SIMD registers `≤ 13` (zero stack spills) and combines all 4 bit-planes in `u8` lanes before pairwise widening (`vpaddlq_u8 → vpaddlq_u16 → vpaddq_u32`):
+Because `words_per_vec == 2` (128 bits = one 16-byte NEON register) had high per-vector reduction overhead (`3.53×` on our first attempt), we wrote a 4-vector unrolled NEON kernel in [`crates/floe-index-vec/src/simd.rs`](https://github.com/richardyliu/FloeDB/blob/main/crates/floe-index-vec/src/simd.rs#L1104-L1157) that keeps live SIMD registers `≤ 13` (zero stack spills) and combines all 4 bit-planes in `u8` lanes before pairwise widening (`vpaddlq_u8 → vpaddlq_u16 → vpaddq_u32`):
 
 ```rust
 // crates/floe-index-vec/src/simd.rs (lines 1127-1157, ARM64 NEON 4-bit asymmetric RaBitQ)
@@ -378,7 +376,7 @@ On Apple M4 Max (1,000-vector Criterion batches), this lifted `bq_and_popcount_4
 
 In `v0.4`–`v0.6`, we had a lurking architectural flaw: Wave 1 downloaded the **entire monolithic `bq_codes.bin`** alongside `centroids.bin` in parallel. At 100k × 128d (`2.8 MB`), that felt harmless. At 500k × 128d (`14.02 MB`), every cold query was downloading and CRC-verifying 14 MB just to inspect 32 of 2,048 clusters—and even Warm NVMe (`39.37 ms`) and Hot RAM (`11.74 ms`) paid full-file CRC/slice overhead! At 10M × 768d (`1.4 GB` of BQ codes), Wave-1 full-file prefetch would have completely broken serverless cold starts.
 
-In `v0.7`, we embedded `bq_padded_bits`, `bq_rotation_seed`, and per-cluster `.bq` object keys directly in `centroids.bin` `v2`, set `full_bq_prefetch_threshold_bytes = 0` by default, and moved to **3-Wave Range-Read BQ** ([`crates/floe-index-vec/src/reader.rs`](https://github.com/richardyliu/Floe/blob/main/crates/floe-index-vec/src/reader.rs#L470-L561)):
+In `v0.7`, we embedded `bq_padded_bits`, `bq_rotation_seed`, and per-cluster `.bq` object keys directly in `centroids.bin` `v2`, set `full_bq_prefetch_threshold_bytes = 0` by default, and moved to **3-Wave Range-Read BQ** ([`crates/floe-index-vec/src/reader.rs`](https://github.com/richardyliu/FloeDB/blob/main/crates/floe-index-vec/src/reader.rs#L470-L561)):
 - **Wave 1:** Fetch `centroids.bin` only (`0` full BQ GETs).
 - **Wave 2:** Parallel `get_immutable_range` for ONLY the `n_probe` selected clusters' `.bq` blocks (for legacy `v1` monolithic snapshots, batching the 40-byte `[0..40]` header range in the same parallel Wave 2). Verify each block's `block_crc` and run 4-bit RaBitQ SIMD Stage-1 scoring.
 - **Wave 3:** Parallel `get_immutable_range` for ONLY the clusters containing surviving top-<em>M</em> Stage-1 candidates (`*.pst`), followed by exact FP32 SIMD reranking.
@@ -390,7 +388,7 @@ In `v0.7`, we embedded `bq_padded_bits`, `bq_rotation_seed`, and per-cluster `.b
   <figcaption>Range-Read BQ A/B, 1-Bit RaBitQ Footprint Compression, and NEON SIMD Speedups</figcaption>
 </figure>
 
-On the controlled A/B benchmark over **500,000 × 128d SIFT-1M** (`K = 2,048`, `n_probe = 32`, `12×` BQ, `40 ms` RTT, [`docs/bench_data/v07_bq_comparison.json`](https://github.com/richardyliu/Floe/blob/main/docs/bench_data/v07_bq_comparison.json)):
+On the controlled A/B benchmark over **500,000 × 128d SIFT-1M** (`K = 2,048`, `n_probe = 32`, `12×` BQ, `40 ms` RTT, [`docs/bench_data/v07_bq_comparison.json`](https://github.com/richardyliu/FloeDB/blob/main/docs/bench_data/v07_bq_comparison.json)):
 - BQ bytes read per cold query plunged **51.0×**: from **`14,016,428 B` (100.0%, 25 full GETs)** down to **`274,818 B` (1.95%, 0 full GETs)**.
 - Even though Range-Read BQ adds a parallel Wave-2 RTT on cold misses, cold p50 was actually slightly *faster* (`486.18 → 485.43 ms`) because avoiding a 14 MB read+CRC outweighed the extra 40 ms parallel RTT.
 - Best of all, **Warm NVMe p50 dropped 3.73× (`39.37 → 10.57 ms`)** and **Hot RAM p50 dropped 2.47× (`11.74 → 4.75 ms`)** with **identical `0.9400` Recall@10**.
@@ -399,7 +397,7 @@ On the controlled A/B benchmark over **500,000 × 128d SIFT-1M** (`K = 2,048`, `
 
 <h2 id="spfresh-gc">7. SPFresh Incremental Maintenance, Cluster-Sharded Storage & Fail-Closed GC (<code>v0.4</code> + <code>v0.6</code> + <code>v0.7</code>)</h2>
 
-Running global K-Means from scratch on every WAL compaction is fine for a static dataset and unusable for a live workspace receiving continuous edits. Following the **SPFresh** design ([`crates/floe-index-vec/src/spfresh.rs`](https://github.com/richardyliu/Floe/blob/main/crates/floe-index-vec/src/spfresh.rs)), `BackgroundIndexer` runs initial K-Means++ only when `active_index` is `None`. On every subsequent compaction (`global_kmeans_runs == 0`):
+Running global K-Means from scratch on every WAL compaction is fine for a static dataset and unusable for a live workspace receiving continuous edits. Following the **SPFresh** design ([`crates/floe-index-vec/src/spfresh.rs`](https://github.com/richardyliu/FloeDB/blob/main/crates/floe-index-vec/src/spfresh.rs)), `BackgroundIndexer` runs initial K-Means++ only when `active_index` is `None`. On every subsequent compaction (`global_kmeans_runs == 0`):
 - New upserts route directly to their nearest existing centroid.
 - Deletes remove existing slots and increment each cluster's `deleted_count`.
 - **Localized Split:** Any cluster exceeding `s_max` (default `512`) runs a localized 2-means split into two child clusters.
@@ -420,23 +418,24 @@ In `v0.7`, we moved to **Cluster-Sharded Immutable Storage (`StorageLayout::Clus
 
 <figure class="research-figure">
   <div class="research-figure__frame">
-    <img src="/research/building-floe/fig4_spfresh_write_amplification.svg" alt="SPFresh Monolithic vs Cluster-Sharded Write Amplification" loading="lazy" decoding="async" />
+    <img src="/research/building-floe/fig4_spfresh_write_amplification.svg" alt="SPFresh Monolithic vs Selective-Load Cluster-Sharded Read & Write Amplification" loading="lazy" decoding="async" />
   </div>
-  <figcaption>SPFresh Monolithic vs Cluster-Sharded Write Amplification</figcaption>
+  <figcaption>SPFresh Monolithic vs Selective-Load Cluster-Sharded Read & Write Amplification</figcaption>
 </figure>
 
-On `200,000 × 128d` SIFT-1M (`K = 1,024`, `+2,400` upserts / `-157` deletes across 3 rounds, [`docs/bench_data/v07_spfresh_wa.json`](https://github.com/richardyliu/Floe/blob/main/docs/bench_data/v07_spfresh_wa.json)):
+In **`v0.8`**, adding a compact prefix-compressed + LEB128 **`doc_locator_map.bin`** (`FLOELOC1`) per snapshot eliminated `v0.7`'s 100% compaction read amplification as well: incremental compaction loads ONLY dirty, split, or merged `.pst` blocks (**`4.66%–4.77%`** of prior postings read = **`21.2×` lower read amplification**). Across `200,000 × 128d` SIFT-1M (`K = 1,024`, 3 rounds, [`docs/bench_data/v07_spfresh_wa.json`](https://github.com/richardyliu/FloeDB/blob/main/docs/bench_data/v07_spfresh_wa.json) & [`paper/data/v08_spfresh_bench.json`](https://github.com/richardyliu/FloeDB/blob/main/paper/data/v08_spfresh_bench.json)):
 
-| Storage Layout | Global K-Means | Total Bytes Written (3 Rounds) | Avg WA / Round | Cumulative WA | Clean Clusters Reused | Dirty Rewritten | Splits / Merges | Post-Update Recall@10 |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `v0.6` Monolithic | `0` | `348.57 MB` (`116.19 MB/rd`) | `100.78%` | `302.35%` | `0` (`0.0%`) | `3,068` | `6 / 5` | `0.9440` |
-| **`v0.7` Cluster-Sharded** | **`0`** | **`19.05 MB`** (`6.35 MB/rd`) | **`5.50%`** (**18.3× lower**) | **`16.50%`** | **`2,992` (`97.5%`)** | **`76` (`2.5%`)** | `6 / 5` | **`0.9440`** |
+| Storage Layout | Global K-Means | Prior `.pst` Read / Rd | Avg WA / Round | Clean Clusters Reused | Dirty Rewritten | Splits / Merges | Post-Update Recall@10 |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `v0.6` Monolithic | `0` | `100.00%` | `100.78%` | `0` (`0.0%`) | `3,068` | `6 / 5` | `0.9440` |
+| `v0.7` Cluster-Sharded | `0` | `100.00%` | `5.50%` | `2,992` (`97.5%`) | `76` (`2.5%`) | `6 / 5` | `0.9440` |
+| **`v0.8` Selective-Load (`doc_locator_map.bin`)** | **`0`** | **`4.72%`** (**21.2× lower**) | **`6.47%`** (`5.41%` live S3/R2) | **`2,997` (`98.1%`)** | **`58` (`1.9%`)** | `2 / 8` | **`0.9500`** |
 
 ### Zero-Copy CoW Branching & Fail-Closed Cross-Branch GC
 
-Because snapshots, WALs, and `v2` cluster objects are immutable, **Copy-on-Write namespace branching** (`branch_namespace(src_ns, dst_ns)`) is almost trivially cheap: it reads `src_ns/manifest.json` and writes a new `dst_ns/manifest.json` via `create_if_absent` referencing the exact same `active_index` prefix and `wal_files` snapshot (`parent_branch` recorded). On a **1,000,000-document namespace**, creating 10 writable branches took **`10.934 ms` p50 (`14.197 ms` p99)** with an average manifest size of **`635 B`** and **`0 B` of index or WAL bytes copied**, with 4-way divergent write isolation verified ([`docs/bench_data/step6_final.json`](https://github.com/richardyliu/Floe/blob/main/docs/bench_data/step6_final.json)).
+Because snapshots, WALs, and `v2` cluster objects are immutable, **Copy-on-Write namespace branching** (`branch_namespace(src_ns, dst_ns)`) is almost trivially cheap: it reads `src_ns/manifest.json` and writes a new `dst_ns/manifest.json` via `create_if_absent` referencing the exact same `active_index` prefix and `wal_files` snapshot (`parent_branch` recorded). On a **1,000,000-document namespace**, creating 10 writable branches took **`10.934 ms` p50 (`14.197 ms` p99)** with an average manifest size of **`635 B`** and **`0 B` of index or WAL bytes copied**, with 4-way divergent write isolation verified ([`docs/bench_data/step6_final.json`](https://github.com/richardyliu/FloeDB/blob/main/docs/bench_data/step6_final.json)).
 
-Shared immutable cluster objects across CoW branches, however, make Garbage Collection (`gc_sweep` in [`crates/floe-wal/src/gc.rs`](https://github.com/richardyliu/Floe/blob/main/crates/floe-wal/src/gc.rs#L50-L362)) a minefield for subtle races. We hardened `gc_sweep` with four fail-closed defenses:
+Shared immutable cluster objects across CoW branches, however, make Garbage Collection (`gc_sweep` in [`crates/floe-wal/src/gc.rs`](https://github.com/richardyliu/FloeDB/blob/main/crates/floe-wal/src/gc.rs#L50-L362)) a minefield for subtle races. We hardened `gc_sweep` with four fail-closed defenses:
 
 1. **Cross-Namespace `centroids.bin` Traversal:** `gc_sweep` lists every manifest under `namespaces/`, collects all active and non-expired `retained_indexes`, and parses every snapshot's `centroids.bin` (`extract_centroids_cluster_keys` in `floe-core`, avoiding circular crate dependencies) to build the global live set of `.pst`/`.bq` cluster keys—including objects owned under a parent namespace prefix referenced by child branches.
 2. **Pre-Delete TOCTOU Re-Scan with Abort-on-Churn:** During Step 6 cold-start audit, we caught a TOCTOU window: if branch `b` is forked from `a` and `a` is deleted between `list_prefix("namespaces/")` and `load(a)`, ignoring `NotFound` could miss `b`'s inherited references. `gc_sweep` now runs a bounded pre-delete re-scan loop (`MAX_RESCAN_RETRIES = 3`); if any manifest disappears mid-scan and churn persists, it **aborts all deletions** for that sweep.
@@ -456,13 +455,13 @@ Pure vector search struggles with exact identifiers (`ERROR_CODE_4092`, function
 - **`bm25_dict.bin` (`FLOEFDI1`):** Stores corpus stats (`total_docs`, per-field `avg_doc_len`, `k1=1.2`, `b=0.75`), byte ranges for `doc_lens` and `doc_locator`, and a sorted array of `"{field}\0{term}"` entries pointing to each term's posting list plus its `max_term_score`.
 - **`bm25_postings.bin` (`FLOEFPS1`):** Stores each term's postings in **128-document blocks** containing `[block_max_doc_id: u32][block_max_score: f32][LEB128 delta doc_ids][tf: u16 array]` plus a per-block `block_crc`, followed by per-field `doc_lens` and a 16-byte `doc_locator` table mapping `internal_id → (cluster_id, slot, wal_seq)`.
 
-During query execution ([`crates/floe-index-fts/src/reader.rs`](https://github.com/richardyliu/Floe/blob/main/crates/floe-index-fts/src/reader.rs)), Wave 1 fetches `bm25_dict.bin`, Wave 2 issues parallel `get_range` calls for ONLY the query terms' posting lists and the queried field's `doc_lens`, and executes **Block-Max WAND** early termination—skipping any 128-doc block whose upper-bound score sum cannot beat the current <em>k</em>-th heap threshold. Only the final winning `top_k` IDs resolve `doc_locator` and fetch their `doc_id`/payload from `postings.bin` / `*.pst`.
+During query execution ([`crates/floe-index-fts/src/reader.rs`](https://github.com/richardyliu/FloeDB/blob/main/crates/floe-index-fts/src/reader.rs)), Wave 1 fetches `bm25_dict.bin`, Wave 2 issues parallel `get_range` calls for ONLY the query terms' posting lists and the queried field's `doc_lens`, and executes **Block-Max WAND** early termination—skipping any 128-doc block whose upper-bound score sum cannot beat the current <em>k</em>-th heap threshold. Only the final winning `top_k` IDs resolve `doc_locator` and fetch their `doc_id`/payload from `postings.bin` / `*.pst`.
 
-One subtle numerical detail: computing `block_max_score` in `f64` with `+ 1e-5` rounding slack prevented floating-point boundary mismatches from falsely pruning a tied winner. Against an independent exact Robertson/Lucene BM25 oracle on 100k docs ([`docs/bench_data/step5_hybrid.json`](https://github.com/richardyliu/Floe/blob/main/docs/bench_data/step5_hybrid.json)), Floe achieved **`0.00e0` max score delta**, pruned **`195.2` blocks (`47.8%` of `408.7` total)**, and touched only **`1.479%` of `postings.bin`** (`0` full GETs).
+One subtle numerical detail: computing `block_max_score` in `f64` with `+ 1e-5` rounding slack prevented floating-point boundary mismatches from falsely pruning a tied winner. Against an independent exact Robertson/Lucene BM25 oracle on 100k docs ([`docs/bench_data/step5_hybrid.json`](https://github.com/richardyliu/FloeDB/blob/main/docs/bench_data/step5_hybrid.json)), Floe achieved **`0.00e0` max score delta**, pruned **`195.2` blocks (`47.8%` of `408.7` total)**, and touched only **`1.479%` of `postings.bin`** (`0` full GETs).
 
 ### Cluster-Aware Roaring Bitmap Filtering & Tri-State Logic
 
-Pre-filtering vs. post-filtering is a classic ANN failure mode: post-filtering at 1% selectivity returns 0 results, while naive pre-filtering scans the entire index. `attrs.bin` (`FLOEATR1`, [`crates/floe-filter/src/format.rs`](https://github.com/richardyliu/Floe/blob/main/crates/floe-filter/src/format.rs)) splits metadata into two range-readable waves aligned to IVF clusters:
+Pre-filtering vs. post-filtering is a classic ANN failure mode: post-filtering at 1% selectivity returns 0 results, while naive pre-filtering scans the entire index. `attrs.bin` (`FLOEATR1`, [`crates/floe-filter/src/format.rs`](https://github.com/richardyliu/FloeDB/blob/main/crates/floe-filter/src/format.rs)) splits metadata into two range-readable waves aligned to IVF clusters:
 
 - **Wave 1 (`[0 .. summary_total_len]`, verified by `summary_crc32c`):** Per-cluster numeric `[min_val, max_val]`, boolean presence flags, and a **256-bit `StringBloom256`** filter (3 probes via double-hashed `splitmix64` over FNV-1a) per categorical field. Any cluster that *cannot* match the `FilterExpr` AST is pruned before touching a single vector or Roaring Bitmap.
 - **Wave 2 (Parallel `get_range` per surviving probed cluster):** Per-cluster serialized **`RoaringBitmap`**s (mapping local slots `0..doc_count`) for categorical attributes and contiguous `i64`/`f64` columnar arrays for range predicates.
@@ -471,7 +470,7 @@ Two real bugs emerged while hardening `floe-filter` and `floe-query`:
 1. **Tri-State `Wave2Mask::UpperBound` for Negated Conjuncts:** Cold-start review caught that when `FilterExpr::And` contained one indexed filterable predicate and one unindexed attribute, returning `Wave2Mask::Exact(bm)` caused an enclosing `FilterExpr::Not(...)` to invert a superset mask into **false negatives**. Introducing tri-state `Wave2Mask::Exact | UpperBound | Unknown` forces `Not(UpperBound)` to degrade safely to `Unknown` (post-fetch exact `eval_filter`).
 2. **Balancing Recall vs. the `< 5%` `postings.bin` Budget Under Selectivity:** Under 1% uniform selectivity, `dynamic_n_probe` expands cluster probing so recall stays high—but uncapped `bq_oversample = 16` spilled slightly over our 5% postings budget (`5.219%`), while blindly down-capping `bq_oversample` to `2–3` crushed 50%-selectivity recall to `0.6800`. Preserving full `bq_oversample >= 16` whenever `surviving_clusters <= cluster_count * 35 / 1000` and bounding Stage-2 slots above that threshold resolved both extremes simultaneously.
 
-Combined with **Reciprocal Rank Fusion (RRF, `k = 60`)** and configurable weighted fusion—cleanly merged with unindexed WAL docs—here are the verified Step 5 results (`100k × 128d` Cosine, `K = 781`, `40 ms` synthetic RTT, [`docs/bench_data/step5_hybrid.json`](https://github.com/richardyliu/Floe/blob/main/docs/bench_data/step5_hybrid.json)):
+Combined with **Reciprocal Rank Fusion (RRF, `k = 60`)** and configurable weighted fusion—cleanly merged with unindexed WAL docs—here are the verified Step 5 results (`100k × 128d` Cosine, `K = 781`, `40 ms` synthetic RTT, [`docs/bench_data/step5_hybrid.json`](https://github.com/richardyliu/FloeDB/blob/main/docs/bench_data/step5_hybrid.json)):
 
 | Workload (`100k × 128d`, `40 ms` RTT) | Recall@10 | Cold p50 (ms) | Warm NVMe p50 (ms) | Hot RAM p50 (ms) | `postings.bin` Read | Full GETs | Notes |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
@@ -483,7 +482,7 @@ Combined with **Reciprocal Rank Fusion (RRF, `k = 60`)** and configurable weight
 
 ---
 
-<h2 id="benchmarks">9. Real-World Benchmarks: Synthetic Lies vs. SIFT-1M Truth (<code>v0.7</code>)</h2>
+<h2 id="benchmarks">9. Real-World Benchmarks, Live Cloud (S3 & R2), Competitive Baselines & <code>v0.8</code> Hardening</h2>
 
 ### War Story #2: Why Our Early `1.0000` Recall Curve Was Misleading (and Commit `d70af30`)
 
@@ -491,11 +490,23 @@ Look back at Step 2 (`docs/bench_data/step2_ivf_curve.json`): `n_probe = 4` out 
 
 Our early `v0.2`–`v0.6` synthetic generator drew vectors from well-separated isotropic Gaussian modes. When queries live deep inside isolated balls, even a lazy IVF index with `n_probe = 4` finds 100% of true nearest neighbors effortlessly. That tells you nothing about boundary-straddling real-world embeddings.
 
-In `v0.7`, we built native `.fvecs`/`.ivecs` parsers, a SHA-256-verified **TEXMEX SIFT-1M** auto-downloader (`floe-bench dataset fetch-sift1m`), generic JSONL/raw-f32 loaders, and an offline `hard_zipf_isotropic_fallback` generator (`crates/floe-bench/src/datasets.rs`) where naive `n_probe = 4` honestly drops below `0.70`.
+In `v0.7`–`v0.8`, we built native `.fvecs`/`.ivecs` parsers, a SHA-256-verified **TEXMEX SIFT-1M** downloader (`floe-bench dataset fetch-sift1m`), **TEXMEX GIST-960d** and **BEIR FiQA (768d BGE)** pipelines, and an offline `hard_zipf_isotropic_fallback` generator (`crates/floe-bench/src/datasets.rs`). Matching the offline fallback mode count to `init_k` in commit [`d70af30`](https://github.com/richardyliu/FloeDB/blob/main/crates/floe-bench/tests/v07_hardening_gate.rs#L934-L942) also fixed an offline test quirk without touching engine code.
 
-Even *after* tagging `v0.7-production-hardening`, running the test suite on a fresh clone without SIFT-1M cached exposed one more subtle synthetic-distribution bug: in `gate_d_spfresh_write_amplification_and_shared_cluster_gc_chaos`, the offline fallback generated `64` synthetic modes while asking K-Means to partition them into `init_k = 1,024` clusters—splitting every tiny mode into 16 heavily overlapping shards and dropping offline Gate D recall to `0.8200`! Matching the fallback mode count to `init_k` in commit [`d70af30`](https://github.com/richardyliu/Floe/blob/main/crates/floe-bench/tests/v07_hardening_gate.rs#L934-L942) fixed the offline test cleanly without touching a single line of engine code.
+### What Changed from `v0.7` to `v0.8` (Six Major Systems Upgrades)
 
-### Real TEXMEX SIFT-1M (`1,000,000 × 128d` L2) & Hard-768d Curves
+After `v0.7` shipped and we ran our first head-to-head benchmarks against `hnswlib`, Qdrant, LanceDB, live AWS S3, and live Cloudflare R2, six concrete bottlenecks jumped out immediately—and `v0.8` attacked every one of them:
+
+1. **Parsed Tier-1 RAM Cache (`ParsedBlockCache`, 768 MiB LRU):** In `v0.7`, Hot RAM p50 on SIFT-1M sat at `5–13 ms` because every query re-ran Castagnoli CRC-32C and binary slice decoding over cached `Bytes`. `v0.8` caches pre-CRC-verified, 64B-aligned `Arc<ParsedCentroids>`, `Arc<ParsedBqBlock>`, and `Arc<ParsedClusterBlock>` keyed by `(key, start, end)` and validated against Tier-1 `(source_ptr, source_len)`—crushing SIFT-1M Hot RAM p50 to **`0.50 ms`** (`1,969 QPS` at `n_probe=64`) and GIST-960d Hot RAM p50 to **`0.68–0.70 ms`**.
+2. **Subsampled GEMM K-Means (`matrixmultiply::sgemm`):** Naive scalar/rayon K-Means took minutes on 1M vectors. `v0.8` trains on deterministic subsamples `S = min(N, max(65_536, 64 * K))` using cache-tiled `512`-row `matrixmultiply::sgemm` followed by a single parallel GEMM assignment pass—building SIFT-1M (`1M × 128d`) in **`27.9 s`** and GIST-960d (`200k × 960d`) in **`15.7 s`**.
+3. **256 KiB Default NVMe Chunks & v2.1 FP16 `centroids.bin`:** Our chunk-size ablation (`64 / 128 / 256 KiB` on 500k SIFT-1M, [`ablations_chunk_size.json`](https://github.com/richardyliu/FloeDB/blob/main/paper/data/ablations_chunk_size.json)) proved that `256 KiB` cuts Cold p50 from `515.2 ms` (`64 KiB`) / `436.4 ms` (`128 KiB`) down to **`390.1 ms`**, drops `get_range` call amplification from `3.14×` to **`1.79×`**, and shrinks NVMe chunk files from `6,956` to `4,000` at `1.00×` byte read amplification. Repurposing `centroids.bin` v2 header byte `27` as `centroid_dtype` (`1 = FP16`, default; `0 = FP32` 100% backward-compatible) shrinks SIFT-1M `centroids.bin` to **`922.0 KiB`** with **`1.11e-16` Recall@10 delta**.
+4. **Bounded Cancellation-Safe Hedged Range Reads (`HedgedObjectStore`):** Live AWS S3 tail spikes (`p99` GETs reaching `1,974 ms`) motivated strictly immutable-key hedging (`floe_core::is_immutable_key`), firing a secondary read at `max(5 ms, 1.6 × rolling_p50)` (computed exclusively from winning `Ok` latencies) with a hard atomic CAS budget `<= 10%` extra GETs. On 100k SIFT-1M (`40 ms` RTT + 6% `250 ms` tail, [`v08_hedge_bench.json`](https://github.com/richardyliu/FloeDB/blob/main/paper/data/v08_hedge_bench.json)), hedging cuts Cold p99 by **`-27.3%`** (`956.1 → 695.2 ms`) and Cold p50 from `695.4 → 387.6 ms` for just **`5.55%`** extra GETs (`0` immutability violations).
+5. **Pipelined 1-RTT Group-Commit WAL (`enable_pipelining = true`):** Overlapping batch `k+1`'s speculative `put_if_not_exists` with batch `k`'s `manifest.json` CAS via `tokio::join!` (using a flush-loop-scoped manifest cache dropped on idle exit, never reusing conflicted sequences) delivers **`1.95×` write throughput** (`22.49 → 43.91 ops/s`, p50 `707.4 → 358.6 ms` at 40 ms RTT, [`v08_wal_bench.json`](https://github.com/richardyliu/FloeDB/blob/main/paper/data/v08_wal_bench.json)) and **`48.0 ops/s`** on live AWS S3 with `0` conflicts and `0` lost writes.
+6. **Selective-Load SPFresh (`doc_locator_map.bin`), `dynamic_n_probe` & Deferred-Payload Weighted RRF:**
+   - Storing a prefix-compressed + LEB128 `doc_locator_map.bin` (`FLOELOC1`) per snapshot lets SPFresh compaction load only dirty/split/merge `.pst` blocks—cutting compaction read amplification **`21.2×`** (`4.66%–4.77%` of prior postings read vs. `100%` in `v0.7`), holding WA at **`6.47%`/round** local (`5.41%` on live S3/R2), `0` global K-Means, `0.9500` post-update R@10, with Theorem 3 cross-branch GC reclaiming `2` expired locator maps and `94` cluster objects ([`v08_spfresh_bench.json`](https://github.com/richardyliu/FloeDB/blob/main/paper/data/v08_spfresh_bench.json)).
+   - Smooth power-law `dynamic_n_probe` (`s_hat^(-0.58)` below `0.25`, `s_hat^(-0.50)` for `0.25..0.75`) achieves **`0.999` R@10** at `0.1%` uniform selectivity (`82.6%` clusters pruned, `3.59%` postings read) and **`1.000` R@10** at `0.1%` clustered selectivity (`99.9%` pruned, `0.10%` postings read, [`ablations_filter_selectivity.json`](https://github.com/richardyliu/FloeDB/blob/main/paper/data/ablations_filter_selectivity.json)).
+   - Deferred-payload **Weighted Hybrid RRF (`0.75` vector / `0.25` BM25)** fuses on `(cluster_id, local_slot)` *before* fetching `.pst` payloads for BM25-only hits, raising BEIR FiQA R@10 from `0.4568` (unweighted) to **`0.4777`** (`0.3851` nDCG@10) while cutting Cold p50 from `695.8 → 649.8 ms` ([`beir_fiqa_hybrid.json`](https://github.com/richardyliu/FloeDB/blob/main/paper/data/beir_fiqa_hybrid.json)).
+
+### Real TEXMEX SIFT-1M (`1M × 128d`) & High-Dim GIST-960d (`200k × 960d`)
 
 <figure class="research-figure">
   <div class="research-figure__frame">
@@ -504,31 +515,56 @@ Even *after* tagging `v0.7-production-hardening`, running the test suite on a fr
   <figcaption>Real TEXMEX SIFT-1M Recall, BQ Oversampling, Bytes Read and Cold/Warm/Hot Latency</figcaption>
 </figure>
 
-Here is the complete, unvarnished benchmark table from [`docs/bench_data/v07_real_bench.json`](https://github.com/richardyliu/Floe/blob/main/docs/bench_data/v07_real_bench.json) (`100` SIFT-1M queries evaluated against exact `.ivecs` ground truth, `K = 2,048`, `40 ms` synthetic RTT, `128 KiB` NVMe chunks, **`0` full BQ or postings GETs**, **`0` immutability violations**):
+Complete `v0.8` multi-repeat SIFT-1M (`3` repeats, `1,000` warm/hot & `100` cold queries, `K = 2,048`, `27.9 s` build, `547.6 MiB` total) and GIST-960d (`200k × 960d`, `K = 1,024`, `15.7 s` build, `27.6×` BQ compression) results from [`paper/data/sift1m_multirepeat.json`](https://github.com/richardyliu/FloeDB/blob/main/paper/data/sift1m_multirepeat.json) and [`paper/data/highdim_gist.json`](https://github.com/richardyliu/FloeDB/blob/main/paper/data/highdim_gist.json) (`40 ms` synthetic RTT, `256 KiB` chunks, `0` full GETs):
 
-| Dataset / Sweep | `n_probe` | `bq_os` | Recall@10 | Cold p50 / p95 (ms) | Warm NVMe p50 (ms) | Hot RAM p50 (ms) | BQ % Read | Postings % Read |
+| Dataset / Sweep | `n_probe` | `bq_os` | Recall@10 | Cold p50 / p99 (ms) | Warm NVMe p50 (ms) | Hot RAM p50 (ms) | BQ % Read | Postings % Read |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **SIFT-1M (`1M × 128d` L2)** | `4` | `12×` | `0.6660` | `362.81 / 619.31` | `4.99` | `1.88` | `0.237%` (`66.6 KB`) | `0.237%` (`1.29 MB`) |
-| **SIFT-1M (`1M × 128d` L2)** | `8` | `12×` | `0.7980` | `393.92 / 602.16` | `26.15` | `3.22` | `0.467%` (`131.3 KB`) | `0.450%` (`2.45 MB`) |
-| **SIFT-1M (`1M × 128d` L2)** | `16` | `12×` | `0.8950` | `503.43 / 732.71` | `30.23` | `5.69` | `0.911%` (`255.9 KB`) | `0.767%` (`4.18 MB`) |
-| **SIFT-1M (`1M × 128d` L2)** | **`32`** | **`12×`** | **`0.9540`** | `629.25 / 845.48` | `32.89` | `12.08` | **`1.781%`** (`500.5 KB`) | **`1.160%`** (`6.32 MB`) |
-| **SIFT-1M (`1M × 128d` L2)** | **`64`** | **`12×`** | **`0.9760`** | `821.68 / 1037.11` | `25.71` | `13.40` | **`3.484%`** (`979.3 KB`) | **`1.513%`** (`8.25 MB`) |
-| **SIFT-1M (`bq_oversample`)** | `64` | `4×` | `0.8760` | `636.27 / 961.82` | `44.65` | `10.27` | `3.484%` (`979.3 KB`) | `0.844%` (`4.60 MB`) |
-| **SIFT-1M (`bq_oversample`)** | `64` | `8×` | **`0.9500`** | `774.64 / 1037.81` | `21.26` | `11.10` | `3.484%` (`979.3 KB`) | `1.250%` (`6.82 MB`) |
-| **SIFT-1M (`bq_oversample`)** | `64` | `12×` | **`0.9760`** | `811.21 / 1013.33` | `33.65` | `14.94` | `3.484%` (`979.3 KB`) | `1.513%` (`8.25 MB`) |
-| **SIFT-1M (`bq_oversample`)** | **`64`** | **`16×`** | **`0.9810`** | `790.19 / 984.47` | **`23.23`** | **`12.82`** | **`3.484%`** (`979.3 KB`) | **`1.702%`** (`9.28 MB`) |
-| **Hard Zipf (`100k × 768d` Cos)** | `4` | `12×` | `0.6020` | `574.90 / 967.97` | `8.46` | `3.01` | `0.893%` (`125.3 KB`) | `0.892%` (`2.77 MB`) |
-| **Hard Zipf (`100k × 768d` Cos)** | `16` | `12×` | `0.8160` | `779.23 / 1065.96` | `18.35` | `10.21` | `3.229%` (`453.0 KB`) | `3.022%` (`9.39 MB`) |
-| **Hard Zipf (`100k × 768d` Cos)** | **`64`** | **`12×`** | **`0.9480`** | `1363.95 / 1916.57` | `46.93` | `30.00` | `12.852%` (`1.80 MB`) | `7.472%` (`23.21 MB`) |
+| **SIFT-1M (`1M × 128d` L2)** | `4` | `12×` | `0.5999` | `227.6 / 264.4` | `2.30` | **`0.18`** (`5,133 QPS`) | `0.24%` | `0.24%` |
+| **SIFT-1M (`1M × 128d` L2)** | `16` | `12×` | `0.8598` | `339.1 / 419.5` | `4.29` | **`0.32`** (`3,054 QPS`) | `0.92%` | `0.80%` |
+| **SIFT-1M (`1M × 128d` L2)** | `32` | `12×` | `0.9284` | `440.0 / 522.9` | `6.28` | **`0.41`** (`2,228 QPS`) | `1.80%` | `1.26%` |
+| **SIFT-1M (`1M × 128d` L2)** | **`64`** | **`12×`** | **`0.9604`** | `569.9 / 677.4` | **`9.18`** | **`0.50`** (`1,969 QPS`) | **`3.52%`** | **`1.67%`** |
+| **SIFT-1M (`bq_oversample`)** | `64` | `8×` | `0.9345` | `536.7 / 657.4` | `8.01` | **`0.52`** | `3.52%` | `1.38%` |
+| **SIFT-1M (`bq_oversample`)** | **`64`** | **`16×`** | **`0.9726`** | `565.5 / 700.0` | **`9.94`** | **`0.64`** (`1,525 QPS`) | **`3.52%`** | **`1.89%`** |
+| **GIST-960d (`200k × 960d` L2)** | `32` | `12×` | `0.9420` | `742.7 / 1,047.2` | `25.54` | **`0.54`** | `7.11%` | `4.63%` |
+| **GIST-960d (`200k × 960d` L2)** | **`64`** | **`4×`** | **`0.9740`** | `731.6 / 983.2` | **`23.19`** | **`0.68`** | `13.73%` | **`3.57%`** |
+| **GIST-960d (`200k × 960d` L2)** | **`64`** | **`12×`** | **`0.9800`** | `958.3 / 1,357.8` | **`33.89`** | **`0.70`** | `13.73%` | **`5.94%`** |
 
-Look at what real data tells us immediately:
-- On real **SIFT-1M**, `n_probe = 4` drops to `0.6660`, climbs cleanly to **`0.9540`** at `n_probe = 32` (`1.781%` of 28.1 MB BQ, `1.160%` of 545.2 MB postings), and reaches **`0.9810`** at `n_probe = 64, 16×` oversampling while still reading only **`1.702%` of postings** and running at **`23.23 ms` Warm NVMe / `12.82 ms` Hot RAM**.
-- Look at Stage-1 BQ filtering efficiency: at `n_probe = 64` (3.125% of clusters), `bq_oversample = 8×` touches only `1.250%` of postings—meaning 4-bit RaBitQ Stage 1 **prunes 60% of the probed clusters** before Wave-3 FP32 reranking even touches object storage.
-- Also notice why Cold p50 rises from `362 ms` (`n_probe = 4`) to `822 ms` (`n_probe = 64`) on 1M vectors: even though logical RTT waves remain flat at `4.00` (`manifest` + `centroids` + Wave-2 BQ + Wave-3 postings), each `LocalFsObjectStore` chunk fetch acquires file handles and injects `40 ms` synthetic RTT per chunk across ~120+ concurrent 128 KiB sub-ranges, exposing Tokio timer & thread-pool scheduling jitter at high fan-out—a realistic preview of S3 tail-latency amplification when fan-out grows.
+### Live Dual-Cloud Benchmarks (AWS S3 `us-east-2` & Cloudflare R2 `auto`)
+
+Running Floe `v0.8` directly over WAN against real **AWS S3 (`us-east-2`)** and **Cloudflare R2 (`auto`)** (`500k × 128d` SIFT-1M, `K = 2,048`, `256 KiB` chunks, `62,836` live `get_range` calls per cloud, [`real_cloud_s3.json`](https://github.com/richardyliu/FloeDB/blob/main/paper/data/real_cloud_s3.json), [`real_cloud_r2.json`](https://github.com/richardyliu/FloeDB/blob/main/paper/data/real_cloud_r2.json)):
+
+| Live Cloud Backend (`500k` SIFT-1M) | 1-Node Pipelined CAS (640 ops) | 4-Node Uncoord. CAS (160 ops) | Query `np=16..64` Cold p50 | Warm(E) p50 | Hot(E) p50 | SPFresh WA / rd |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **AWS S3 (`us-east-2`)** | **`47.96 ops/s`** (`0` conf, `326 ms` p50) | `12.21 ops/s` (`104` conf, `0` lost) | `764.2 – 1,498.1 ms` | `2.99 – 7.18 ms` | **`0.28 – 0.42 ms`** | **`5.41%`** (`0` KM) |
+| **Cloudflare R2 (`auto`)** | `17.22 ops/s` (`0` conf, `921 ms` p50) | `4.62 ops/s` (`156` conf, `0` lost) | **`697.5 – 834.9 ms`** | **`2.98 – 5.05 ms`** | **`0.31 – 0.47 ms`** | **`5.41%`** (`0` KM) |
+
+Notice the live dual-cloud inversion: AWS S3 wins conditional writes by **2.79×** (`48.0` vs. `17.2 ops/s`, `110.2 ms` vs. `307.8 ms` `If-Match` CAS), yet Cloudflare R2 wins parallel cold query latency (`834.9 ms` vs. `1,498.1 ms` at `n_probe=64`) because S3's wider `p99` GET tail (`1,973.7 ms` vs. R2 `443.7 ms`) amplifies across concurrent cluster fan-out. Once hydrated, both clouds converge to **`0.28–0.47 ms` Hot(E)** (**`1,767×–3,594×` faster than Cold**).
+
+### Head-to-Head Baselines (`hnswlib`, Qdrant, LanceDB) & `v0.8` Hardening
+
+<figure class="research-figure">
+  <div class="research-figure__frame">
+    <img src="/research/building-floe/fig6_v08_baselines_and_hardening.svg" alt="Floe v0.8 Highlights: High-Dim Baselines, Bounded Hedging, Pipelined WAL & Extreme-Selectivity Filtering" loading="lazy" decoding="async" />
+  </div>
+  <figcaption>Floe v0.8 Highlights: High-Dim Baselines, Bounded Hedging, Pipelined WAL & Extreme-Selectivity Filtering</figcaption>
+</figure>
+
+Benchmarked on the exact same Apple M4 Max host (`baselines_comparison.csv` & `baselines_gist.csv`, single-thread p50 at `R@10 ≈ 0.96–0.98`):
+
+| Engine | SIFT-1M (`1M × 128d`) R@10 / p50 / Build | GIST-960d (`200k × 960d`) R@10 / p50 / Build | Dormant RAM |
+| :--- | :--- | :--- | :--- |
+| **Floe `v0.8` (Hot RAM)** | **`0.9604`** / **`0.50 ms`** / **`27.9 s`** (`np=64, 12x`) | **`0.9800`** / **`0.70 ms`** / **`15.7 s`** (`0.68 ms` at `4x`, `0.974`) | **`0 MiB`** (S3/R2) |
+| **`hnswlib` (in-process C++)** | `0.9575` / `0.17 ms` / `34.9 s` (`ef=64`) | `0.9726` / `2.21 ms` / `33.0 s` (`ef=256`) | `816–836 MiB` pinned |
+| **Qdrant-RAM (Docker)** | `0.9787` / `0.67 ms` / `36.0 s` (`ef=32`) | `0.9639` / `2.51 ms` / `26.6 s` (`ef=64`; `3.05 ms` @ `0.984`) | `1,373–1,919 MiB` pinned |
+| **Qdrant-mmap (Docker)** | `0.9790` / `2.30 ms` / `41.0 s` (`ef=32`) | `0.9671` / `2.71 ms` / `27.8 s` (`ef=64`; `2.85 ms` @ `0.986`) | `646–776 MiB` RSS |
+| **LanceDB IVF-PQ** | `0.9685` / `2.02 ms` / `6.5 s` (`np=64, r=10`) | `0.9567` / `4.40 ms` / `11.8 s` (`np=128, r=20`) | `232–254 MiB` RSS |
+| **LanceDB IVF-Flat** | `0.9833` / `0.68 ms` / `4.1 s` (`np=64`) | `0.9435` / `0.99 ms` / `4.2 s` (`1.36 ms` @ `0.987`) | `725–971 MiB` RSS |
+
+On `960d` GIST embeddings—closer to modern `768d–1536d` LLM embeddings than `128d` SIFT—Floe's 1-bit RaBitQ SIMD filtering (`27.6×` compression) + parsed Tier-1 RAM cache beats **`hnswlib` by `3.2×`** (`0.70 ms` vs. `2.21 ms`), **Qdrant-RAM by `3.6×–4.4×`**, and **LanceDB IVF-PQ by `6.3×`**, while building **`2.1×` faster than `hnswlib`** and holding `0 MiB` of DRAM when a tenant sleeps.
 
 ### Cloud Infrastructure Cost Economics (10M / 100M / 1B × 768d Vectors)
 
-Using our measured `768d` 1-bit RaBitQ footprint (`21.90×` total compression → `~140.3 B/vec`) and measured cold S3 GET counts (`19` GETs/cold query from `step6_final.json`), [`build_cloud_cost_model`](https://github.com/richardyliu/Floe/blob/main/crates/floe-bench/src/step6.rs#L1167-L1235) compares three architectures at **10M queries/month** across **10M, 100M, and 1B × 768d vectors**:
+Using our measured `768d` 1-bit RaBitQ footprint (`21.90×` total compression → `~140.3 B/vec`) and measured cold S3 GET counts (`19` GETs/cold query from `step6_final.json`), [`build_cloud_cost_model`](https://github.com/richardyliu/FloeDB/blob/main/crates/floe-bench/src/step6.rs#L1167-L1235) compares three architectures at **10M queries/month** across **10M, 100M, and 1B × 768d vectors**:
 
 - **RAM-Resident HNSW:** `1.5×` raw FP32 bytes pinned in cloud DRAM at `$7.50/GB-mo`.
 - **Floe S3 Serverless:** `1.30×` raw FP32 object storage (FP32 postings + BQ + BM25/attrs) at AWS S3 `$0.023/GB-mo` + `$0.0004 / 1,000 GETs` across all 10M queries/month (`190M` GETs/mo = `$76.00/mo` fixed request component).
@@ -553,12 +589,12 @@ Notice the crossover between 10M and 100M: at 10M vectors, S3 GET request fees (
 
 <h2 id="http-mcp">10. Turning Floe into a Real Tool: HTTP REST + Pluggable-Embedder MCP Server</h2>
 
-A search engine that only runs inside `cargo bench` isn't a tool. `floe-server` ([`crates/floe-server/`](https://github.com/richardyliu/Floe/tree/main/crates/floe-server/)) exposes two production interfaces sharing the exact same `AppState` and tiered cache:
+A search engine that only runs inside `cargo bench` isn't a tool. `floe-server` ([`crates/floe-server/`](https://github.com/richardyliu/FloeDB/tree/main/crates/floe-server/)) exposes two production interfaces sharing the exact same `AppState` and tiered cache:
 
-1. **Self-Hosted HTTP REST + Prometheus `/metrics` (`--mode http`):** Axum JSON endpoints (`/health`, `/metrics`, `/v1/namespaces/{ns}/{upsert,delete,query,branch,index,stats}`, `DELETE /v1/namespaces/{ns}`) plus a ready-to-run [`docker-compose.yml`](https://github.com/richardyliu/Floe/blob/main/docker-compose.yml) launching MinIO + bucket init + a 2-node Floe cluster with independent NVMe volumes.
+1. **Self-Hosted HTTP REST + Prometheus `/metrics` (`--mode http`):** Axum JSON endpoints (`/health`, `/metrics`, `/v1/namespaces/{ns}/{upsert,delete,query,branch,index,stats}`, `DELETE /v1/namespaces/{ns}`) plus a ready-to-run [`docker-compose.yml`](https://github.com/richardyliu/FloeDB/blob/main/docker-compose.yml) launching MinIO + bucket init + a 2-node Floe cluster with independent NVMe volumes.
 2. **Stdio MCP Server for Coding Agents (`--mode mcp`):** Speaks JSON-RPC 2.0 over stdin/stdout with four tools (`index_directory`, `search_codebase`, `create_branch`, `delete_branch`), chunking source files into 60-line overlapping windows (10-line overlap) and combining semantic vector search + BM25 + path/language filtering.
 
-In `v0.7`, we replaced the hardcoded `128d` feature-hash embedder with an async **`Embedder` trait** ([`crates/floe-server/src/embed.rs`](https://github.com/richardyliu/Floe/blob/main/crates/floe-server/src/embed.rs#L22-L32)) supporting three built-in providers:
+In `v0.7`, we replaced the hardcoded `128d` feature-hash embedder with an async **`Embedder` trait** ([`crates/floe-server/src/embed.rs`](https://github.com/richardyliu/FloeDB/blob/main/crates/floe-server/src/embed.rs#L22-L32)) supporting three built-in providers:
 - **`--embed-provider ollama`**: Free, local, private embeddings via Ollama's native `/api/embed` batch endpoint (e.g., `nomic-embed-text`, `768d`).
 - **`--embed-provider openai-compat`**: Any OpenAI `/v1/embeddings`-compatible API (OpenAI, Voyage, vLLM, Fireworks) with bounded batch concurrency, response `index` sorting, and exponential retry honoring HTTP `Retry-After` on 429/5xx.
 - **`--embed-provider hash`**: Zero-dependency deterministic offline fallback (`128d`).
@@ -567,73 +603,53 @@ New namespaces automatically inherit `embedder.dim()` into `manifest.json` and r
 
 ---
 
-<h2 id="critique">11. Honest Engineering Critique: What Separates Floe v0.7 from Production Cloud Scale</h2>
+<h2 id="critique">11. Honest Engineering Critique: What <code>v0.8</code> Closed and What Remains for Planetary Cloud Scale</h2>
 
-Building Floe from scratch taught us where the easy 80% ends and where the truly hard production database engineering begins. If you deployed Floe `v0.7` into a production multi-tenant SaaS cluster tomorrow, you would hit five concrete limitations that production-scale cloud search engines must solve:
+Building Floe from scratch taught us where the easy 80% ends and where the truly hard production database engineering begins. In `v0.8`, we closed two of our biggest `v0.7` gaps—**SPFresh compaction read amplification** (now `21.2×` lower via `doc_locator_map.bin`) and **cloud tail-latency hedging** (`-27.3%` Cold p99 via `HedgedObjectStore`), plus sub-millisecond parsed Tier-1 caching and pipelined 1-RTT WAL commits. Four concrete frontiers still separate Floe `v0.8` from a planetary-scale commercial SaaS service:
 
 ### 1. Vector-Centric Cluster Storage vs. Full Columnar SoA & Vectorized Analytics
 Floe's `ClusterBlock` is SoA for vectors, IDs, and `wal_seqs`, **but stores document attributes as packed JSON blobs** (`payload_blob`) alongside a separate `attrs.bin` index. That works well for key-value filters and `top_k` payload materialization, but it cannot execute vectorized `GROUP BY` aggregations, `COUNT(*)`, regex/prefix scans, or columnar projections without deserializing JSON. Moving to full columnar attribute blocks (dictionary/RLE/bit-packed encodings per column) is a prerequisite for analytical hybrid search.
 
-### 2. Indexer Read Amplification (`load_prior_clusters`)
-We cut SPFresh **write amplification** from `100.78%` down to `5.50%`, which saves S3 PUTs and write bandwidth. However, inspect [`crates/floe-indexer/src/lib.rs`](https://github.com/richardyliu/Floe/blob/main/crates/floe-indexer/src/lib.rs#L336-L435) and you will see an honest shortcoming: `load_prior_clusters` still reads **every prior cluster's `.pst` block into memory** during incremental compaction to check doc IDs for updates/deletes and rebuild global `bm25_*.bin` and `attrs.bin`! On a 200k-vector namespace that takes a few seconds; on a 50M-vector namespace, incremental compaction would OOM a 16 GB indexer node and pay 100% read amplification on every run. Closing this gap requires:
-- A lightweight doc-ID → `(cluster_id, wal_seq)` mapping (or per-cluster Bloom/Cuckoo index) so compaction only fetches *dirty* clusters touched by incoming WAL deltas, and
-- Sharded/LSM-style incremental BM25 and `attrs.bin` segments rather than whole-snapshot rebuilds.
+### 2. Incremental BM25 & Attribute Compaction Beyond Vector-Only Workloads
+`doc_locator_map.bin` solved selective `.pst` loading for vector SPFresh compaction (`4.66%–4.77%` prior postings read), eliminating full cluster reloads on pure-vector namespaces. However, namespaces with heavy FTS (`bm25_*.bin`) and attribute indexes (`attrs.bin`) still rebuild those global sidecar files per compaction; supporting 50M+ hybrid documents per namespace requires LSM-style segmented BM25 and per-cluster incremental attribute files.
 
-### 3. Single-Level Flat `centroids.bin` & Single-Index Namespace Ceiling (~10M Vectors)
-In Floe `v0.7`, every namespace has a single `active_index` whose `centroids.bin` holds all <em>K</em> centroids in one flat file. At `1M × 128d` (`K = 2,048`), `centroids.bin` is a crisp `1.2 MB`. At `100M × 768d` (`K = 65,536` to keep clusters ~1,500 docs), a flat `centroids.bin` balloons to **~205 MB**—destroying Wave-1 cold latency and RAM footprint. Supporting 100M–1B vectors inside a *single* namespace requires **hierarchical 2-level centroids** (e.g., 256 coarse super-centroids pointing to range-readable sub-centroid blocks) plus **internal horizontal sharding** across multiple independent index partitions per namespace.
+### 3. Single-Level Flat `centroids.bin` & Single-Index Namespace Ceiling (~10M–20M Vectors)
+v2.1 FP16 centroids halved `centroids.bin` (`922 KiB` for `1M × 128d`, `K = 2,048`), pushing the single-level ceiling higher. Still, at `100M × 768d` (`K = 65,536`), a flat FP16 `centroids.bin` reaches `~105 MB`—too large for Wave-1 cold starts. Supporting 100M–1B vectors inside a *single* namespace requires **hierarchical 2-level centroids** plus **internal horizontal sharding** across multiple independent index partitions per namespace.
 
-### 4. Single-Node Group Commit & Static Rendezvous Routing
-`RendezvousRouter` assumes a static node list with local `/health` probes, and `GroupCommitWalWriter` coalesces batches only within a single process. At 1,000,000+ namespaces in production, you need dynamic service discovery (consistent-hash ring rebalancing with graceful cache handoff), explicit write-affinity routing so rolling deploys don't trigger transient 8-node CAS storms (`73.9 ops/s`), hotspot read fan-out when one viral tenant saturates a single node's NIC, and per-tenant RAM/NVMe cache quotas so one noisy neighbor cannot evict 500 quiet tenants.
-
-### 5. Cloud Tail-Latency, Storage Engine & Deterministic Simulation Hardening
-Our `40 ms` synthetic RTT injector faithfully models median S3 latency, not S3's real-world **p99.9 tail spikes** (a single 800 ms straggler `get_range` out of 64 parallel requests stalls the entire wave). Production object-storage engines layer on:
-- **Hedged requests** (re-issuing slow `get_range` calls after p95 timeout, safe because every object is immutable),
-- **Linux `io_uring` + `O_DIRECT`** for the NVMe chunk cache (avoiding double-buffering in the OS page cache and `spawn_blocking` thread-pool overhead),
-- **Envelope/KMS encryption at rest** per tenant, and
-- **Deterministic simulation testing** (à la FoundationDB / TigerBeetle) injecting clock skew, partial NVMe writes, S3 503 slowdowns, and mid-CAS process crashes across thousands of seeded schedules.
+### 4. Dynamic Control Plane, `io_uring`/KMS & Deterministic Simulation Testing
+`RendezvousRouter` assumes a static node list with local `/health` probes, and `GroupCommitWalWriter` coalesces batches within a single process. Production multi-tenant deployments add dynamic ring rebalancing with graceful cache handoff, per-tenant RAM/NVMe cache quotas, Linux `io_uring` + `O_DIRECT` for the NVMe chunk cache, per-tenant KMS envelope encryption, and FoundationDB/TigerBeetle-style deterministic simulation testing (DST) across thousands of seeded fault schedules.
 
 ---
 
 <h2 id="reproduce">12. Appendix: Reproduce Every Number Yourself</h2>
 
-Every benchmark table and chart in this post is backed by archived raw JSON/CSV artifacts in [`docs/bench_data/`](https://github.com/richardyliu/Floe/tree/main/docs/bench_data/) and reproducible from the repository.
+Every benchmark table and chart in this post is backed by archived raw JSON/CSV artifacts in [`paper/data/`](https://github.com/richardyliu/FloeDB/tree/main/paper/data/) and [`docs/bench_data/`](https://github.com/richardyliu/FloeDB/tree/main/docs/bench_data/) and reproducible from the repository.
 
 ### Baseline Measurement Environment
-- **Hardware:** Apple M4 Max (14-core ARM64, NEON SIMD), 36 GB Unified Memory, Apple NVMe SSD
-- **Toolchain:** `rustc 1.100.1 (20ddd0171 2026-11-25)` / `cargo 1.100.1`
-- **Synthetic Cloud Physics:** `LocalFsObjectStore` wrapped in `InstrumentedObjectStore` (`40 ms` base RTT, `128 KiB` NVMe cache chunks)
-- **Git Revision:** `v0.7-production-hardening` (`1cb832c`) + Gate D offline-fallback fix (`d70af30`)
+- **Hardware:** Apple M4 Max (14-core ARM64, NEON SIMD), 36 GiB Unified Memory, Apple NVMe SSD
+- **Cloud Backends:** Live AWS S3 (`us-east-2`) and Live Cloudflare R2 (`auto`)
+- **Synthetic Cloud Physics:** `LocalFsObjectStore` wrapped in `InstrumentedObjectStore` (`40 ms` base RTT, `256 KiB` default NVMe cache chunks)
+- **Codebase (`v0.8`):** `70,033` lines of Rust (`61,032` src + `9,001` integration tests) across 12 crates (`80` `.rs` files)
 
 ### Exact Reproduction Commands
 
 ```bash
-# 1. Verify formatting, lints (zero warnings), and full release test suite (135 tests)
+# 1. Verify formatting, lints (zero warnings), and full release test suite
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test --workspace --release
 
-# 2. Reproduce Criterion SIMD microbenchmarks (NEON on ARM64 / AVX2 on x86_64)
-cargo bench -p floe-index-vec --bench simd_bench
-
-# 3. Reproduce Steps 1-6 milestone curves
-cargo run --release -p floe-bench -- step1 --output-dir docs/bench_data
-cargo run --release -p floe-bench -- step2 --output-dir docs/bench_data
-cargo run --release -p floe-bench -- step3 --output-dir docs/bench_data
-cargo run --release -p floe-bench -- step4 --output-dir docs/bench_data
-cargo run --release -p floe-bench -- step5 --output-dir docs/bench_data
-cargo run --release -p floe-bench -- step6 --output-dir docs/bench_data
-
-# 4. Download SHA-256-verified TEXMEX SIFT-1M and run the full v0.7 real-world suite
+# 2. Download SHA-256-verified TEXMEX SIFT-1M and run the v0.8 benchmark suite
 cargo run --release -p floe-bench -- dataset fetch-sift1m
-cargo run --release -p floe-bench -- v07-real-bench \
-  --output-dir docs/bench_data \
-  --sift-dir .floe-data/datasets/sift1m \
-  --queries 100 \
-  --clusters 2048 \
-  --synthetic-rtt-ms 40 \
-  --bq-ab-docs 500000 \
-  --spfresh-docs 200000
+cargo run --release -p floe-bench -- sift1m-multirepeat --output-dir paper/data
+cargo run --release -p floe-bench -- v08-hedge-bench --output-dir paper/data
+cargo run --release -p floe-bench -- v08-wal-bench --output-dir paper/data
+cargo run --release -p floe-bench -- v08-spfresh-bench --output-dir paper/data
+cargo run --release -p floe-bench -- ablation-chunk --output-dir paper/data
+cargo run --release -p floe-bench -- ablation-filter --output-dir paper/data
+cargo run --release -p floe-bench -- ablation-quant --output-dir paper/data
+cargo run --release -p floe-bench -- beir-hybrid --output-dir paper/data
 
-# 5. Regenerate all 8 publication figures (3 diagrams + 5 benchmark charts, PNG + SVG)
-python3 docs/writeup/generate_charts.py
+# 3. Regenerate all 9 publication figures (3 diagrams + 6 benchmark charts, PNG + SVG)
+/Users/ryl/Documents/GitHub/Floe/paper/.venv/bin/python docs/writeup/generate_charts.py
 ```
