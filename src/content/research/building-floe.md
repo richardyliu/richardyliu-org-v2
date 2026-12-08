@@ -650,6 +650,6 @@ cargo run --release -p floe-bench -- ablation-filter --output-dir paper/data
 cargo run --release -p floe-bench -- ablation-quant --output-dir paper/data
 cargo run --release -p floe-bench -- beir-hybrid --output-dir paper/data
 
-# 3. Regenerate all 9 publication figures (3 diagrams + 6 benchmark charts, PNG + SVG)
-/Users/ryl/Documents/GitHub/Floe/paper/.venv/bin/python docs/writeup/generate_charts.py
+# 3. Reproduce external baseline comparisons (hnswlib, Qdrant, LanceDB)
+python3 paper/baselines/run_baselines.py --output-dir paper/data
 ```
