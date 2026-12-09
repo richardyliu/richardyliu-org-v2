@@ -11,10 +11,12 @@
 html {
   -webkit-text-size-adjust: 100%;
   scroll-padding-top: var(--header-height);
+  overflow-x: clip;
 }
 
 body {
   margin: 0;
+  overflow-x: clip;
   background: var(--color-background);
   color: var(--color-text-primary);
   font-family: var(--font-family-sans);
@@ -341,6 +343,12 @@ html:not(.js) .nojs-only {
 }
 
 /* ------------------------------------------------------------------- prose */
+.prose {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+
 .prose > * + * {
   margin-top: var(--space-line-break);
 }
@@ -456,6 +464,7 @@ html:not(.js) .nojs-only {
   background: rgba(23, 25, 32, 0.06);
   padding: 0.08em 0.32em;
   border-radius: 0;
+  overflow-wrap: anywhere;
 }
 
 .prose pre {
@@ -464,6 +473,7 @@ html:not(.js) .nojs-only {
   background: rgba(23, 25, 32, 0.045);
   border: 1px solid var(--color-border);
   border-radius: 0;
+  max-width: 100%;
   overflow-x: auto;
   font-family: var(--font-family-code);
   font-size: var(--font-size-small);
@@ -475,6 +485,83 @@ html:not(.js) .nojs-only {
   background: transparent;
   padding: 0;
   font-size: inherit;
+  color: #586e75;
+  overflow-wrap: normal;
+}
+
+/* Solarized Light syntax tokens (PrismJS output from mdsvex) */
+.prose pre .token.comment,
+.prose pre .token.prolog,
+.prose pre .token.doctype,
+.prose pre .token.cdata {
+  color: #657b83;
+  font-style: italic;
+}
+
+.prose pre .token.punctuation {
+  color: #586e75;
+}
+
+.prose pre .token.keyword,
+.prose pre .token.atrule,
+.prose pre .token.selector,
+.prose pre .token.operator,
+.prose pre .token.entity {
+  color: #859900;
+}
+
+.prose pre .token.function,
+.prose pre .token.function-definition,
+.prose pre .token.tag {
+  color: #268bd2;
+}
+
+.prose pre .token.class-name,
+.prose pre .token.builtin,
+.prose pre .token.fragment-specifier {
+  color: #b58900;
+}
+
+.prose pre .token.string,
+.prose pre .token.char,
+.prose pre .token.attr-value,
+.prose pre .token.url,
+.prose pre .token.inserted {
+  color: #2aa198;
+}
+
+.prose pre .token.number,
+.prose pre .token.boolean,
+.prose pre .token.constant,
+.prose pre .token.symbol {
+  color: #d33682;
+}
+
+.prose pre .token.macro,
+.prose pre .token.property,
+.prose pre .token.attr-name,
+.prose pre .token.regex,
+.prose pre .token.important,
+.prose pre .token.variable {
+  color: #cb4b16;
+}
+
+.prose pre .token.parameter,
+.prose pre .token.namespace {
+  color: #6c71c4;
+}
+
+.prose pre .token.deleted {
+  color: #dc322f;
+}
+
+.prose pre .token.bold,
+.prose pre .token.important {
+  font-weight: 600;
+}
+
+.prose pre .token.italic {
+  font-style: italic;
 }
 
 .prose table {
@@ -509,10 +596,15 @@ html:not(.js) .nojs-only {
   border-bottom: 0;
 }
 
+.prose table code {
+  overflow-wrap: normal;
+}
+
 .prose .equation {
   margin: var(--space-4) 0;
   padding: 10px 16px;
   border-left: 2px solid var(--color-border-strong);
+  max-width: 100%;
   overflow-x: auto;
   font-variant-numeric: tabular-nums lining-nums;
   font-feature-settings: 'lnum', 'tnum';
@@ -520,6 +612,7 @@ html:not(.js) .nojs-only {
 
 .prose figure {
   margin: var(--space-5) 0;
+  max-width: 100%;
 }
 
 .prose .research-figure__frame {
