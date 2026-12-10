@@ -1,6 +1,6 @@
 <script>
   import ContentPage from '$lib/components/ContentPage.svelte';
-  import { researchDate } from '$lib/content.js';
+  import { monoDate } from '$lib/content.js';
   import { reveal } from '$lib/actions/reveal.js';
 
   /** @type {{ data: { posts: import('$lib/content.js').ResearchPost[] } }} */
@@ -28,7 +28,7 @@
               {/if}
             </div>
             <time class="research-row__date type-tabular" datetime={post.date}>
-              {researchDate(post.date)}
+              {monoDate(post.date)}
             </time>
           </a>
         </li>

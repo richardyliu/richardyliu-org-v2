@@ -1,6 +1,6 @@
 <script>
   import PageSidebar from '$lib/components/PageSidebar.svelte';
-  import { researchDate } from '$lib/content.js';
+  import { monoDate } from '$lib/content.js';
   import { reveal } from '$lib/actions/reveal.js';
 
   /**
@@ -37,7 +37,7 @@
           {/if}
         </span>
         <time class="post__date type-tabular" datetime={data.post.date}>
-          {researchDate(data.post.date)}
+          {monoDate(data.post.date)}
         </time>
       </div>
     </header>

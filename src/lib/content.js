@@ -53,36 +53,14 @@ function toTime(/** @type {string} */ date) {
   return Number.isNaN(t) ? 0 : t;
 }
 
-/** `August 16, 2026` -> `08.16.2026`, the mono rail's date format. */
+/** `August 16, 2026` or `2026-12-07` -> `08.16.2026` / `12.07.2026`. */
 export function monoDate(/** @type {string} */ date) {
+  const m = String(date).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) return `${m[2]}.${m[3]}.${m[1]}`;
   const d = new Date(date);
   if (Number.isNaN(d.getTime())) return date;
   const pad = (/** @type {number} */ n) => String(n).padStart(2, '0');
   return `${pad(d.getMonth() + 1)}.${pad(d.getDate())}.${d.getFullYear()}`;
-}
-
-const MONTHS = [
-  'Jan.',
-  'Feb.',
-  'Mar.',
-  'Apr.',
-  'May',
-  'Jun.',
-  'Jul.',
-  'Aug.',
-  'Sep.',
-  'Oct.',
-  'Nov.',
-  'Dec.'
-];
-
-/** `2026-12-17` -> `Dec. 17, 2026` */
-export function researchDate(/** @type {string} */ date) {
-  const m = String(date).match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (m) return `${MONTHS[Number(m[2]) - 1]} ${Number(m[3])}, ${m[1]}`;
-  const d = new Date(date);
-  if (Number.isNaN(d.getTime())) return date;
-  return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
 }
 
 /** Last path segment of a `/reading/<slug>` style slug. */
