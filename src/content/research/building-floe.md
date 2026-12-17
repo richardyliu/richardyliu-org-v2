@@ -1,5 +1,5 @@
 ---
-title: "Building Floe: A 70.0k-LOC Object-Storage-Native Hybrid Search Engine in Rust"
+title: "Building Floe: An Object-Storage-Native Hybrid Search Engine in Rust"
 author: "Richard Liu"
 date: "2026-12-07"
 summary: "How we built a vector, BM25, and metadata-filtered search engine from scratch in Rust that coordinates only through S3/R2 conditional writes, with no consensus layer. Covers results and failures on SIFT-1M, GIST-960d, BEIR FiQA, and live AWS S3 and Cloudflare R2 workloads, how v0.8 brought Hot RAM latency to 0.50 to 0.70 ms and cut read amplification 21.2×, and the gaps that remain before it could be a planetary-scale multi-tenant cloud search service."
