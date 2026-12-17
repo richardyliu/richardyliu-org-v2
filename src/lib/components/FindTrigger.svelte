@@ -4,7 +4,7 @@
   /**
    * Find trigger button with three Cognition-aligned placements:
    * - `sidebar`: sharp 0px outlined button (`Find [F]`, height 28px)
-   * - `mobile`: clean 15px plain text button in the mobile top bar
+   * - `mobile`: clean 16px plain text button in the mobile top bar
    * - `menu`: full-width 24px row inside the mobile menu overlay
    *
    * @type {{ variant?: 'sidebar' | 'mobile' | 'menu' }}

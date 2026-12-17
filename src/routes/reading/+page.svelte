@@ -208,7 +208,7 @@
   }
 
   .shelf-row__author {
-    font-family: var(--font-family-sans);
+    font-family: var(--font-family-serif);
     font-size: var(--font-size-small);
     line-height: 1.4;
     color: var(--color-text-secondary);

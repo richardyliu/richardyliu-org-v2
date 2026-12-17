@@ -347,6 +347,14 @@ html:not(.js) .nojs-only {
   min-width: 0;
   max-width: 100%;
   overflow-wrap: break-word;
+  font-family: var(--font-family-serif);
+}
+
+.prose p,
+.prose li,
+.prose blockquote,
+.prose figcaption {
+  font-family: var(--font-family-serif);
 }
 
 .prose > * + * {
@@ -388,6 +396,7 @@ html:not(.js) .nojs-only {
   position: absolute;
   left: 0;
   top: 0;
+  font-family: var(--font-family-sans);
   font-size: var(--font-size-small);
   line-height: 1.75;
   font-variant-numeric: tabular-nums lining-nums;
@@ -399,6 +408,7 @@ html:not(.js) .nojs-only {
   content: '—';
   position: absolute;
   left: 0;
+  font-family: var(--font-family-sans);
   font-size: var(--font-size-small);
   color: var(--color-text-secondary);
 }
@@ -570,6 +580,7 @@ html:not(.js) .nojs-only {
   max-width: 100%;
   overflow-x: auto;
   border-collapse: collapse;
+  font-family: var(--font-family-sans);
   font-size: var(--font-size-small);
   line-height: 1.45;
   font-variant-numeric: tabular-nums lining-nums;

@@ -123,7 +123,7 @@
 
   .post__lead {
     margin: 28px 0 0;
-    font-family: var(--font-family-sans);
+    font-family: var(--font-family-serif);
     font-size: var(--font-size-body);
     line-height: 1.6;
     font-style: italic;

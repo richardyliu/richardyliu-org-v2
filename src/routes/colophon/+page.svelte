@@ -11,15 +11,14 @@
 <ContentPage title="Colophon" sections={SECTIONS}>
   <RichTextModule id="type" index="01" heading="Type">
     <p>
-      Set in KP Duo Sans — six self-hosted weights and italics (400, 400 italic, 500, 600,
-      700, and 700 italic) across headings, body prose, and UI controls, paired with Geist
-      Mono for code, on a warm-stone <code>#e5e3e0</code> canvas with <code>#171920</code>
-      ink and <code>#1a6193</code> accents.
+      Titles, headings, and UI controls are set in KP Duo Sans, paired with Martina Plantijn
+      for body prose and Geist Mono for code, on a warm-stone <code>#e5e3e0</code> canvas
+      with <code>#171920</code> ink and <code>#1a6193</code> accents.
     </p>
     <p>
-      Han characters fall through cleanly to system CJK sans — PingFang SC, Hiragino Sans GB,
-      and Noto Sans CJK SC — while numerals for dates, counts, and section markers use
-      tabular lining figures.
+      Han characters fall through cleanly to system CJK sans and serif — PingFang SC /
+      Hiragino Sans GB for headings and Songti SC / Noto Serif CJK SC for prose — while
+      numerals for dates, counts, and section markers use tabular lining figures.
     </p>
   </RichTextModule>
 

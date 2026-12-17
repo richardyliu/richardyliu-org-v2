@@ -102,7 +102,7 @@
 
   .research-row__summary {
     margin: 10px 0 0;
-    font-family: var(--font-family-sans);
+    font-family: var(--font-family-serif);
     font-size: var(--font-size-body);
     line-height: var(--line-height-body);
     color: var(--color-text-primary);

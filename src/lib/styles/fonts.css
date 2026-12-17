@@ -47,6 +47,70 @@
 }
 
 @font-face {
+  font-family: 'Martina Plantijn';
+  font-style: normal;
+  font-weight: 300;
+  font-display: swap;
+  src: url('/fonts/MartinaPlantijn-Light.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Martina Plantijn';
+  font-style: italic;
+  font-weight: 300;
+  font-display: swap;
+  src: url('/fonts/MartinaPlantijn-LightItalic.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Martina Plantijn';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/MartinaPlantijn-Regular.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Martina Plantijn';
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/MartinaPlantijn-RegularItalic.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Martina Plantijn';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('/fonts/MartinaPlantijn-Medium.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Martina Plantijn';
+  font-style: italic;
+  font-weight: 500;
+  font-display: swap;
+  src: url('/fonts/MartinaPlantijn-MediumItalic.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Martina Plantijn';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/MartinaPlantijn-Bold.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Martina Plantijn';
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/MartinaPlantijn-BoldItalic.woff2') format('woff2');
+}
+
+@font-face {
   font-family: 'Geist Mono';
   font-style: normal;
   font-weight: 100 900;

@@ -21,20 +21,22 @@
   /* Typography */
   --font-family-sans: 'KP Duo Sans', -apple-system, BlinkMacSystemFont, 'PingFang SC',
     'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif;
+  --font-family-serif: 'Martina Plantijn', Georgia, 'Songti SC', 'Noto Serif CJK SC',
+    'Source Han Serif SC', serif;
   --font-family-code: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
   --font-size-h1: 24px;
   --font-size-article-title: 24px;
   --font-size-h2: 18px;
-  --font-size-h3: 15px;
-  --font-size-body: 15px;
-  --font-size-nav: 15px;
+  --font-size-h3: 16px;
+  --font-size-body: 16px;
+  --font-size-nav: 16px;
   --font-size-nav-mobile: 24px;
   --font-size-button: 14px;
   --font-size-small: 13px;
   --font-size-x-small: 12px;
   --font-size-index: 12px;
-  --brand-font-size: 15px;
+  --brand-font-size: 16px;
 
   --line-height-display: 1.2;
   --line-height-article-title: 1.2;
