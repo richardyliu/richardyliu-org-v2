@@ -21,12 +21,17 @@
 <ContentPage title="Building" sections={SECTIONS}>
   <RichTextModule id="overview" index="01">
     <p>
-      Things I've built, mostly machines: three seasons of competition robots with
+      I've been playing with LEGO for as long as I can remember. In elementary school I
+      was introduced to early 3D printers: I'd lay masking tape on the print bed, check
+      the model files for assembly by hand, and slice them myself. I learned Logo and
+      Scratch at 8, started competitive programming in Pascal at 9, and switched to C++
+      at 11. In middle school I taught myself full-stack web development, and during the
+      COVID lockdown I built my first website in PHP and JavaScript on a rented cloud
+      server. I joined
       <a href="https://www.thebluealliance.com/team/6353" target="_blank" rel="noreferrer noopener"
-        >FRC 6353</a
-      >, a go kart, a voice-driven rover, a haptic navigation device, and an industrial
-      robot for warehouse inventory. For the robotics work I also made a wiki, a
-      handbook, and a match-display app.
+        >FRC Team 6353</a
+      > and led engineering all three years of high school, then went to college to
+      immerse myself in startup culture.
     </p>
   </RichTextModule>
 
