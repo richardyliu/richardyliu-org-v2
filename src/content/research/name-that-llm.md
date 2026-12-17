@@ -2,7 +2,7 @@
 title: "Attributing 18 Frontier LLMs from Plain Text: A Technical Retrospective on Stylometry, Multi-Family LoRA, and Token-Level Likelihoods"
 author: "Richard Liu"
 date: "2026-12-10"
-summary: "How I built an end-to-end authorship attribution engine to identify which of 18 frontier LLMs (across 6 labs) wrote a single 40–270 word markdown-stripped paragraph—the distribution trap that caused a 0.800 → 0.482 blind-eval collapse, four subtle GPU/PEFT/FUSE systems bugs that broke 2×T4 inference, how source-fidelity data curation, orthogonal 2×H200 training, and closed-form Fast-DetectGPT likelihoods rebuilt the stack, and the honest gaps still separating it from the 0.82+ frontier."
+summary: "How I built a system that identifies which of 18 frontier LLMs (from 6 labs) wrote a single markdown-stripped paragraph of 40 to 270 words. Local CV of 0.800 fell to 0.482 on blind evaluation because of a distribution trap, and four GPU, PEFT, and FUSE bugs broke 2×T4 inference; I rebuilt the stack on source-fidelity data curation, orthogonal backbones trained on 2×H200, and closed-form Fast-DetectGPT likelihoods, and it still falls short of the 0.82+ frontier."
 repo: "https://github.com/richardyliu/Name-That-LLM"
 sections:
   - id: "attribution-paradox"
@@ -27,34 +27,34 @@ sections:
     label: "Reproduce"
 ---
 
-<h2 id="attribution-paradox">1. The Attribution Paradox: Why Dense Multi-Model Benchmarks Lie About the Real World</h2>
+<h2 id="attribution-paradox">1. Why dense multi-model benchmarks overstate real-world attribution accuracy</h2>
 
-Can you look at a single 150-word paragraph of plain English—stripped of markdown, headings, bullet lists, and the original prompt—and identify whether it was written by `claude-opus-4-8` vs. `claude-opus-5`, `gpt-5.6-sol` vs. `gpt-5.6-terra`, or `gemini-3.7-flash` vs. `gemini-3.8-flash`?
+Take a single 150-word paragraph of plain English with the markdown, headings, bullet lists, and original prompt removed. Can you tell whether `claude-opus-4-8` or `claude-opus-5` wrote it? `gpt-5.6-sol` or `gpt-5.6-terra`? `gemini-3.7-flash` or `gemini-3.8-flash`?
 
-On paper, attributing text across **18 frontier models from 6 labs** (`anthropic`, `google`, `moonshot`, `openai`, `qwen`, `zai`) under **Balanced Accuracy** looks like a clean multi-class NLP task. In practice, this project taught me a hard lesson about how benchmark geometry can silently deceive you:
+On paper, attributing text across 18 frontier models from 6 labs (`anthropic`, `google`, `moonshot`, `openai`, `qwen`, `zai`) under balanced accuracy is a clean multi-class NLP task. In practice, the geometry of the benchmark misled me for three versions:
 
-1. **The labeled reference set is a dense 18-per-prompt grid (`150 prompts × 18 models = 2,699 passages`).** Every model answers almost every prompt. If you apply in-batch prompt centering (`h_i - mean_prompt(h)`), leave-one-out cluster centering, or per-prompt Sinkhorn/Hungarian matching (`18` distinct models per prompt), you subtract away topic variance and turn 18-way authorship attribution into a clean within-prompt comparative ranking problem. Under prompt-grouped 5-fold cross-validation, this looks extraordinary: single-model OOF leaps from `0.55 → 0.67`, and a 3-model ensemble with transductive cluster post-processing hits **`0.7295–0.800` CV**.
-2. **Real-world blind text almost never arrives in 18-per-prompt bundles.** On the blind evaluation set, most prompts appear **only `1–2` times**, and class frequencies are uneven and non-stationary. The moment a prompt-centered model wrapped in embedding clustering meets sparse `1–2`-per-prompt text, cosine clustering merges unrelated topics into artificial groups, centering subtracts the wrong topic mean, and per-cluster Sinkhorn actively pushes correct predictions into wrong classes. My `0.7295–0.800` CV `v3` stack collapsed to **`0.482`** on blind evaluation.
+1. The labeled reference set is a dense 18-per-prompt grid (`150 prompts × 18 models = 2,699 passages`). Every model answers almost every prompt. If you apply in-batch prompt centering (`h_i - mean_prompt(h)`), leave-one-out cluster centering, or per-prompt Sinkhorn/Hungarian matching (`18` distinct models per prompt), you remove topic variance and turn 18-way authorship attribution into a ranking problem inside each prompt. Under prompt-grouped 5-fold cross-validation the numbers look excellent: single-model OOF rises from `0.55 → 0.67`, and a 3-model ensemble with transductive cluster post-processing reaches `0.7295–0.800` CV.
+2. Real-world blind text almost never arrives in 18-per-prompt bundles. In the blind evaluation set, most prompts appear only `1–2` times, and class frequencies are uneven and non-stationary. When a prompt-centered model wrapped in embedding clustering meets sparse `1–2`-per-prompt text, cosine clustering merges unrelated topics into artificial groups, centering subtracts the wrong topic mean, and per-cluster Sinkhorn pushes correct predictions into wrong classes. My `v3` stack, at `0.7295–0.800` CV, scored `0.482` on blind evaluation.
 
-At the same time, deploying multi-backbone LLM attribution on a strict offline **`2× NVIDIA Tesla T4` (`sm_75`, 15 GiB VRAM each, no native BF16 Tensor Cores)** runtime budget surfaced a string of brutal low-level systems traps: PyTorch's silent Turing BF16 software emulation (`15×` slowdown), GCS-FUSE `mmap` deadlocks under `transformers 5.x`, `PeftModel` accelerate-hook VRAM leaks, and a one-character bash escape bug that quietly degraded an 8B embedding backbone.
+Running multi-backbone attribution under a strict offline budget of `2× NVIDIA Tesla T4` (`sm_75`, 15 GiB VRAM each, no native BF16 Tensor Cores) also turned up a series of low-level systems bugs: PyTorch's silent Turing BF16 software emulation (`15×` slowdown), GCS-FUSE `mmap` deadlocks under `transformers 5.x`, `PeftModel` accelerate-hook VRAM leaks, and a one-character bash escape bug that degraded an 8B embedding backbone without raising any error.
 
-This writeup documents the full technical arc across five iterations (`v1` → `v5` + `Phase 2`): what broke, how each failure was diagnosed from first principles, and how combining **pure single-passage orthogonal backbones**, **domain-fidelity data curation**, and **token-level generative likelihoods** rebuilt the system from the ground up.
+This writeup covers five iterations (`v1` → `v5` + `Phase 2`), the failures I hit and how I diagnosed them, and the rebuild around pure single-passage orthogonal backbones, domain-fidelity data curation, and token-level generative likelihoods.
 
-### The 30-Second Summary (TL;DR)
+### TL;DR
 
-- **The trap:** Early versions (`v1–v3`) scored `0.73–0.80` on dense local CV by exploiting same-prompt comparison, then fell to `0.482` on sparse blind evaluation—while hidden Tesla T4 BF16 emulation caused multi-model inference to time out past 9 hours.
-- **The rebuild:** I ripped out every form of test-time clustering, fixed four T4/PEFT/FUSE systems bugs (cutting 3-model 5-fold runtime from `>14h` to `4h 15m`), built a leak-free 77-source domain-fidelity auditor to filter out `23,252` noisy community rows (`8.9%`), trained four genuinely orthogonal backbone families (`Qwen3-14B`, `Qwen3-Embedding-8B`, `Gemma-2-9B`, `GLM-4-9B`) with an 8-depth concatenated LayerNorm head on `2× H200 NVL (140 GB)`, and layered on **PB115 (`GLM-5.3` + `GLM-5.3-Flash`) token-level likelihoods** plus a **4-family closed-form Fast-DetectGPT curvature extractor**.
-- **Measured progress:** Unbiased single-model 5-fold OOF climbed from `0.567` (`v3` raw) → `0.618` (`v4`, `0.578` blind eval) → **`0.6487` (`Qwen3-Embedding-8B v5`), `0.6457` (`Gemma-2-9B v5`), `0.6413` (`Qwen3-14B v5`), and `0.6142` (`GLM-4-9B v5`)**; combining all four orthogonal families reaches **`0.6717`** pure single-passage OOF (`LogLoss 0.8602`), and layering **4-family Ref-NLL curvature + 40%-coverage PB115 likelihoods** pushes strict nested-CV OOF to **`0.72202`** (`LogLoss 0.7625`, `Lab Accuracy 0.8877`, `Within-Lab Accuracy 0.8134`, `1–2/prompt` skewed mean **`0.7111`**).
+- The trap: early versions (`v1–v3`) scored `0.73–0.80` on dense local CV by exploiting same-prompt comparison, then fell to `0.482` on sparse blind evaluation. Meanwhile, hidden Tesla T4 BF16 emulation made multi-model inference time out after 9 hours.
+- The rebuild: I removed every form of test-time clustering and fixed four T4/PEFT/FUSE systems bugs, which cut 3-model 5-fold runtime from `>14h` to `4h 15m`. I built a leak-free 77-source domain-fidelity auditor that filtered out `23,252` noisy community rows (`8.9%`), and trained four orthogonal backbone families (`Qwen3-14B`, `Qwen3-Embedding-8B`, `Gemma-2-9B`, `GLM-4-9B`) with an 8-depth concatenated LayerNorm head on `2× H200 NVL (140 GB)`. On top of those I added PB115 (`GLM-5.3` + `GLM-5.3-Flash`) token-level likelihoods and a 4-family closed-form Fast-DetectGPT curvature extractor.
+- Measured progress: unbiased single-model 5-fold OOF went from `0.567` (`v3` raw) to `0.618` (`v4`, `0.578` blind eval), then to `0.6487` (`Qwen3-Embedding-8B v5`), `0.6457` (`Gemma-2-9B v5`), `0.6413` (`Qwen3-14B v5`), and `0.6142` (`GLM-4-9B v5`). Combining all four families reaches `0.6717` pure single-passage OOF (`LogLoss 0.8602`). Adding 4-family Ref-NLL curvature and 40%-coverage PB115 likelihoods brings strict nested-CV OOF to `0.72202` (`LogLoss 0.7625`, `Lab Accuracy 0.8877`, `Within-Lab Accuracy 0.8134`), with a `1–2/prompt` skewed mean of `0.7111`.
 
-| Technical Milestone | Verified Measured Result | Raw Evidence / Module |
+| Milestone | Measured result | Evidence / module |
 | :--- | :--- | :--- |
-| **Controlled proof of the clustering trap** | Reference `0.730` stack vs. adding prompt-group soft rebalance: **`0.730 → 0.714` (`-0.016`)**; clustered `v3`: `0.7295` CV → **`0.482`** blind eval | Controlled blind A/B test; realistic `1–2/prompt` simulator ([`eval_single_passage.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/eval_single_passage.py)) |
-| **Tesla T4 inference hardening (`>14h → 4h 15m`)** | Capability-gated native FP16 (`cap[0] >= 8`) + `merge_adapter()` + `disable_mmap` + zero-VRAM hooks: **`7.3×` batch speedup** (`19.8s → 2.72s/batch` on 14B), **`0.01 GiB`** post-model VRAM, `0.00e+00` hook parity | Verified on offline `2×T4` runtime and local parity tests ([`kaggle_submit_v4_single.ipynb`](https://github.com/richardyliu/Name-That-LLM/blob/main/notebooks/kaggle_submit_v4_single.ipynb)) |
-| **First pure single-passage breakthrough (`v4`)** | Single 8B model (`qwen3_emb_8b_v4_s2`, zero clustering, `50 min` on `2×T4`): **`0.578`** blind eval — **`+0.096` above 3-model clustered `v3` (`0.482`)** | Colab A100 5-fold (`0.63422` max-ep / `~0.618` unbiased OOF) ([`qwen3_emb_8b_v4_s2_logits.npy`](https://github.com/richardyliu/Name-That-LLM/blob/main/outputs/oof/qwen3_emb_8b_v4_s2_logits.npy)) |
-| **77-source domain-fidelity data curation (`v5`)** | Train-only TF-IDF + 190-feat stylometry auditor scored `260,087` clean rows (`66` sources, `560` slices), dropped **`23,252` noisy rows (`8.9%`)** (worst slice `0.224`), built **`157,221` HQ rows** (`4,059–10,000`/class) | [`prepare_v5_hq.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/prepare_v5_hq.py), [`open_pool_v20_source_fidelity.csv`](https://github.com/richardyliu/Name-That-LLM/blob/main/data/processed/open_pool_v20_source_fidelity.csv), `data/processed/ext_v5_hq.parquet` (rebuilt via [`prepare_v5_hq.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/prepare_v5_hq.py)) |
-| **Orthogonal `v5` models on `2×H200 NVL`** | Unbiased (`--save-last-epoch`) 5-fold OOF: **`qwen3_emb_8b_v5_s2` = `0.64867`**, **`gemma2_9b_v5_s2` = `0.64571`**, **`qwen3_14b_v5_s2` = `0.64127`**, **`glm4_9b_v5_s2` = `0.61423`**; 4-family pure blend = **`0.67165`** (`LogLoss 0.8602`) | `2×H200 NVL (140 GB)` at `$7.343/hr`, `98–100%` GPU-Util, `--no-grad-ckpt`, Gemma-2 `eager` parity ([`launch_2xh200.sh`](https://github.com/richardyliu/Name-That-LLM/blob/main/scripts/launch_2xh200.sh)) |
-| **Full Level-2 stack (+ 4-Ref-NLL + PB115)** | Strict nested 5-fold OOF: **`0.72202`** (`LogLoss 0.7625`, **`+0.0504`** from PB115 at `40%` cover); `1–2/prompt` skewed mean: **`0.71113`**; `Lab Acc 0.8877` · `Within-Lab 0.8134` | [`pb115_engine.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/pb115_engine.py), [`train_meta_stacker.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/train_meta_stacker.py), [`meta_stacker_v2.joblib`](https://github.com/richardyliu/Name-That-LLM/blob/main/outputs/meta/meta_stacker_v2.joblib) |
-| **4-Family Ref-NLL + Fast-DetectGPT curvature** | Exact closed-form `24`-feature generative tables extracted for all `2,699` reference passages across `Qwen3-14B`, `Gemma-2-9B`, `GLM-4-9B`, `Llama-3.1-8B` in **275 seconds total** on 1×H200 (`55–86s`/model) | [`extract_ref_nll.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/extract_ref_nll.py) → `ref_{qwen14b,gemma2,glm4,llama31}_train.parquet` |
+| Controlled proof of the clustering trap | Reference `0.730` stack vs. adding prompt-group soft rebalance: `0.730 → 0.714` (`-0.016`); clustered `v3`: `0.7295` CV → `0.482` blind eval | Controlled blind A/B test; realistic `1–2/prompt` simulator ([`eval_single_passage.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/eval_single_passage.py)) |
+| Tesla T4 inference hardening (`>14h → 4h 15m`) | Capability-gated native FP16 (`cap[0] >= 8`) + `merge_adapter()` + `disable_mmap` + zero-VRAM hooks: `7.3×` batch speedup (`19.8s → 2.72s/batch` on 14B), `0.01 GiB` post-model VRAM, `0.00e+00` hook parity | Verified on offline `2×T4` runtime and local parity tests ([`kaggle_submit_v4_single.ipynb`](https://github.com/richardyliu/Name-That-LLM/blob/main/notebooks/kaggle_submit_v4_single.ipynb)) |
+| First pure single-passage result (`v4`) | Single 8B model (`qwen3_emb_8b_v4_s2`, zero clustering, `50 min` on `2×T4`): `0.578` blind eval, `+0.096` above 3-model clustered `v3` (`0.482`) | Colab A100 5-fold (`0.63422` max-ep / `~0.618` unbiased OOF) ([`qwen3_emb_8b_v4_s2_logits.npy`](https://github.com/richardyliu/Name-That-LLM/blob/main/outputs/oof/qwen3_emb_8b_v4_s2_logits.npy)) |
+| 77-source domain-fidelity data curation (`v5`) | Train-only TF-IDF + 190-feat stylometry auditor scored `260,087` clean rows (`66` sources, `560` slices), dropped `23,252` noisy rows (`8.9%`) (worst slice `0.224`), built `157,221` HQ rows (`4,059–10,000`/class) | [`prepare_v5_hq.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/prepare_v5_hq.py), [`open_pool_v20_source_fidelity.csv`](https://github.com/richardyliu/Name-That-LLM/blob/main/data/processed/open_pool_v20_source_fidelity.csv), `data/processed/ext_v5_hq.parquet` (rebuilt via [`prepare_v5_hq.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/prepare_v5_hq.py)) |
+| Orthogonal `v5` models on `2×H200 NVL` | Unbiased (`--save-last-epoch`) 5-fold OOF: `qwen3_emb_8b_v5_s2` = `0.64867`, `gemma2_9b_v5_s2` = `0.64571`, `qwen3_14b_v5_s2` = `0.64127`, `glm4_9b_v5_s2` = `0.61423`; 4-family pure blend = `0.67165` (`LogLoss 0.8602`) | `2×H200 NVL (140 GB)` at `$7.343/hr`, `98–100%` GPU-Util, `--no-grad-ckpt`, Gemma-2 `eager` parity ([`launch_2xh200.sh`](https://github.com/richardyliu/Name-That-LLM/blob/main/scripts/launch_2xh200.sh)) |
+| Full Level-2 stack (+ 4-Ref-NLL + PB115) | Strict nested 5-fold OOF: `0.72202` (`LogLoss 0.7625`, `+0.0504` from PB115 at `40%` cover); `1–2/prompt` skewed mean: `0.71113`; `Lab Acc 0.8877` · `Within-Lab 0.8134` | [`pb115_engine.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/pb115_engine.py), [`train_meta_stacker.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/train_meta_stacker.py), [`meta_stacker_v2.joblib`](https://github.com/richardyliu/Name-That-LLM/blob/main/outputs/meta/meta_stacker_v2.joblib) |
+| 4-family Ref-NLL + Fast-DetectGPT curvature | Exact closed-form `24`-feature generative tables extracted for all `2,699` reference passages across `Qwen3-14B`, `Gemma-2-9B`, `GLM-4-9B`, `Llama-3.1-8B` in 275 seconds total on 1×H200 (`55–86s`/model) | [`extract_ref_nll.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/extract_ref_nll.py) → `ref_{qwen14b,gemma2,glm4,llama31}_train.parquet` |
 
 <figure class="research-figure">
   <div class="research-figure__frame">
@@ -63,17 +63,15 @@ This writeup documents the full technical arc across five iterations (`v1` → `
   <figcaption>System Evolution: From Clustered CV Collapse to Orthogonal Multi-Family + Likelihood Stack</figcaption>
 </figure>
 
-*From Section 2 onward, this post walks through the architecture, engineering invariants, real failure autopsies, data-fidelity math, GPU cost economics, token-level likelihood engines, and an honest critique of what remains.*
-
 ---
 
-<h2 id="architecture">2. Architecture at a Glance: Three Orthogonal Attribution Pillars</h2>
+<h2 id="architecture">2. Architecture overview: three orthogonal attribution pillars</h2>
 
-Every frontier LLM leaves three mathematically distinct signatures on a short plain-text passage:
+The system reads three kinds of signal from a short plain-text passage:
 
-1. **Pillar 1 — Multi-Depth Discriminative Representation (`src/train_single_v4.py`)**: Shallow transformer blocks (`8–25%` depth) capture punctuation micro-habits, function-word cadence, and tokenizer artifacts; middle blocks (`35–67%`) capture syntactic rhythm and clause transitions; deep blocks (`83–100%`) capture discourse framing and hedging priors. Concatenating `8` independently LayerNorm'd depths across **orthogonal model families** (`Qwen3`, `Gemma-2 256k`, `GLM-4`, `Llama-3.1`) allows a single linear head to weight every feature at every depth directly.
-2. **Pillar 2 — Token-Level Generative Likelihood & Analytical Curvature (`src/pb115_engine.py` + `src/extract_ref_nll.py`)**: A discriminative LoRA asks *"does this passage look like model <em>m</em>?"*; a generative likelihood engine asks *"how probable is every next token under model <em>m</em>, and how tightly does the chosen token hug <em>m</em>'s distribution peak?"* Combining exact `GLM-5.3` / `GLM-5.3-Flash` token-aligned features (`PB115`) with closed-form Fast-DetectGPT curvature across four open-weight reference Causal LMs unlocks signal that supervised fine-tuning on `2,699` passages cannot learn on its own.
-3. **Pillar 3 — Lossless Stylometry & Prior-Preserving Calibration (`src/features.py` + `src/train_meta_stacker.py`)**: `190` case- and punctuation-preserving stylometric features fused with nested-CV temperature calibration and mild global prior-preserving Sinkhorn (`blend_w=0.25, target_mix=0.35`)—with **zero test-time prompt clustering**.
+1. Pillar 1, multi-depth discriminative representation (`src/train_single_v4.py`). Shallow transformer blocks (`8–25%` depth) pick up punctuation habits, function-word cadence, and tokenizer artifacts; middle blocks (`35–67%`) pick up syntactic rhythm and clause transitions; deep blocks (`83–100%`) pick up discourse framing and hedging priors. Concatenating `8` independently LayerNorm'd depths across orthogonal model families (`Qwen3`, `Gemma-2 256k`, `GLM-4`, `Llama-3.1`) lets a single linear head weight every feature at every depth directly.
+2. Pillar 2, token-level generative likelihood and analytical curvature (`src/pb115_engine.py` + `src/extract_ref_nll.py`). A discriminative LoRA asks *"does this passage look like model <em>m</em>?"* A generative likelihood engine asks *"how probable is every next token under model <em>m</em>, and how tightly does the chosen token hug <em>m</em>'s distribution peak?"* Combining exact `GLM-5.3` / `GLM-5.3-Flash` token-aligned features (`PB115`) with closed-form Fast-DetectGPT curvature from four open-weight reference causal LMs adds signal that supervised fine-tuning on `2,699` passages cannot learn by itself.
+3. Pillar 3, lossless stylometry and prior-preserving calibration (`src/features.py` + `src/train_meta_stacker.py`). `190` case- and punctuation-preserving stylometric features, combined with nested-CV temperature calibration and a mild global prior-preserving Sinkhorn (`blend_w=0.25, target_mix=0.35`). There is no test-time prompt clustering anywhere.
 
 <figure class="research-figure">
   <div class="research-figure__frame">
@@ -82,9 +80,9 @@ Every frontier LLM leaves three mathematically distinct signatures on a short pl
   <figcaption>End-to-End Attribution Architecture: Three Orthogonal Pillars, Nested-CV Meta-Stacker, and Offline 2×T4 Native FP16 Pipeline</figcaption>
 </figure>
 
-### System Module Map
+### System module map
 
-| Module / Script | Responsibility |
+| Module / script | Responsibility |
 | :--- | :--- |
 | [`src/validation.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/validation.py) | Frozen 5-fold prompt-grouped splits (`folds.parquet`), `label_map.csv`, per-lab / per-length / confusion diagnostics |
 | [`src/features.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/features.py) | `190` lossless stylometry features (whitespace, Unicode quotes/dashes, contractions, lexical bursts, sentence cadence) |
@@ -92,58 +90,58 @@ Every frontier LLM leaves three mathematically distinct signatures on a short pl
 | [`src/prepare_v5_hq.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/prepare_v5_hq.py) | Leak-free train-only 77-source domain-fidelity auditor → `ext_v5_hq.parquet` (`157,221` balanced rows) |
 | [`src/train_single_v4.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/train_single_v4.py) | Pure single-passage `MultiDepthConcatLoRAClassifier` (Stage 1 + unbiased Stage 2, `--keep-layers`, `meta.json`) |
 | [`src/pb115_engine.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/pb115_engine.py) | PB115 `115`-feature 18-class + 3-class `[Other/GLM-5.3/Flash]` OOF engine & coverage-gated hybrid calibration |
-| [`src/extract_ref_nll.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/extract_ref_nll.py) | Single-pass multi-family Causal-LM token NLL, entropy, top-k hit rate & exact closed-form Fast-DetectGPT curvature |
+| [`src/extract_ref_nll.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/extract_ref_nll.py) | Single-pass multi-family causal-LM token NLL, entropy, top-k hit rate & exact closed-form Fast-DetectGPT curvature |
 | [`src/eval_single_passage.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/eval_single_passage.py) | Zero-clustering single-passage evaluator + 20 realistic `1–2/prompt` Dirichlet-skewed test-layout simulations |
-| [`src/train_meta_stacker.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/train_meta_stacker.py) | Strict 5-fold nested-CV Level-2 stacker (Readers + Ref-NLL + PB115 + Sibling Residual + Mild Global Sinkhorn) |
-| [`src/train_llm_lora.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/train_llm_lora.py) / [`clustering.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/clustering.py) / [`set_transformer.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/set_transformer.py) | Archived `v1–v3` prompt-centered / clustered pipeline kept for forensic comparison and raw-head ablations |
+| [`src/train_meta_stacker.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/train_meta_stacker.py) | Strict 5-fold nested-CV Level-2 stacker (readers + Ref-NLL + PB115 + sibling residual + mild global Sinkhorn) |
+| [`src/train_llm_lora.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/train_llm_lora.py) / [`clustering.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/clustering.py) / [`set_transformer.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/set_transformer.py) | Archived `v1–v3` prompt-centered / clustered pipeline, kept for forensic comparison and raw-head ablations |
 | [`scripts/launch_2xh200.sh`](https://github.com/richardyliu/Name-That-LLM/blob/main/scripts/launch_2xh200.sh) / [`launch_4xh100.sh`](https://github.com/richardyliu/Name-That-LLM/blob/main/scripts/launch_4xh100.sh) / [`launch_phase2_2xh200.sh`](https://github.com/richardyliu/Name-That-LLM/blob/main/scripts/launch_phase2_2xh200.sh) | Reproducible multi-GPU cloud training launchers (`HF_HOME` safe, `--no-grad-ckpt`, Gemma-2 `eager` parity) |
 | [`notebooks/kaggle_submit_v4_single.ipynb`](https://github.com/richardyliu/Name-That-LLM/blob/main/notebooks/kaggle_submit_v4_single.ipynb) | Offline `2×T4` production inference notebook (native FP16, `merge_adapter()`, zero-VRAM hooks, GCS-FUSE safe) |
 
-### Eight Hard Engineering Invariants
+### Eight engineering invariants
 
-After the `v3` blind-eval collapse exposed how easily dense local CV can lie, I froze **8 non-negotiable invariants** across every experiment going forward:
+After the `v3` blind-eval collapse showed how easily dense local CV can mislead, I fixed 8 invariants for every later experiment:
 
-1. **Strict Prompt-Grouped 5-Fold Splits:** All 18 passages from a given `prompt_id` live in the exact same fold (`folds.parquet`). Zero prompt overlap across train and validation at any layer (Stage 1, Stage 2, PB115, Ref-NLL, or Meta-Stacker).
-2. **Zero Test-Time Prompt Clustering:** No BGE clustering, no in-batch or leave-one-out prompt centering, no per-cluster Hungarian/Sinkhorn, and no cluster-based pseudo-labeling anywhere in training or inference.
-3. **Zero Stage-2 Epoch-Selection Bias:** Stage 2 saves a fixed final epoch (`--save-last-epoch`) rather than taking `max(val_bacc)` over 4 epochs (which inflated `v4` OOF by `+0.015` on `540`-row validation folds).
-4. **Sparse Skewed-Layout Validation:** Every post-processing step must improve **both** full 5-fold single-passage OOF **and** the mean of 20 realistic `1–2 passages/prompt` Dirichlet-skewed simulations (`eval_single_passage.py`).
-5. **Self-Describing Checkpoints (`meta.json`):** Every saved fold writes `{model, keep_layers, tap_layers, pool_mode, instruct_prefix, append_eos, max_len}` alongside `lora/` + `head.pt`; inference reads `meta.json` verbatim so train/test preprocessing drift is structurally impossible.
-6. **Hardware-Exact Precision & Attention Parity:** Gate BF16 strictly on `torch.cuda.get_device_capability(0)[0] >= 8` (forcing native `float16` Tensor Cores on Turing `sm_75`), and force `--attn-impl eager` on `Gemma-2` so `attn_logit_softcapping=50.0` matches bit-for-bit between H200 training and T4 inference.
-7. **Source-Level-Only External Curation:** External data gating scores at the `(source_dataset, model)` slice level using a train-only classifier—never filtering individual rows by predicted confidence (which would throw away genuinely hard examples from clean sources).
-8. **Stress-Verified `2×T4` Memory & Runtime Envelopes:** Every inference build runs a real `(batch_size, max_len)` forward stress test, asserts `torch.isfinite`, estimates full 5-fold wall-clock latency, and verifies post-model VRAM drops back to `< 0.05 GiB`.
+1. Strict prompt-grouped 5-fold splits. All 18 passages from a given `prompt_id` are in the same fold (`folds.parquet`), with no prompt overlap between train and validation at any layer (Stage 1, Stage 2, PB115, Ref-NLL, or Meta-Stacker).
+2. No test-time prompt clustering. No BGE clustering, no in-batch or leave-one-out prompt centering, no per-cluster Hungarian/Sinkhorn, and no cluster-based pseudo-labeling anywhere in training or inference.
+3. No Stage-2 epoch-selection bias. Stage 2 saves a fixed final epoch (`--save-last-epoch`) instead of taking `max(val_bacc)` over 4 epochs, which had inflated `v4` OOF by `+0.015` on `540`-row validation folds.
+4. Sparse skewed-layout validation. A post-processing step has to improve both the full 5-fold single-passage OOF and the mean of 20 realistic `1–2 passages/prompt` Dirichlet-skewed simulations (`eval_single_passage.py`).
+5. Self-describing checkpoints (`meta.json`). Every saved fold writes `{model, keep_layers, tap_layers, pool_mode, instruct_prefix, append_eos, max_len}` alongside `lora/` + `head.pt`. Inference reads `meta.json` verbatim, so train and test preprocessing cannot drift apart.
+6. Hardware-exact precision and attention parity. BF16 is gated on `torch.cuda.get_device_capability(0)[0] >= 8`, which forces native `float16` Tensor Cores on Turing `sm_75`, and `Gemma-2` always runs with `--attn-impl eager` so that `attn_logit_softcapping=50.0` matches bit for bit between H200 training and T4 inference.
+7. Source-level external curation only. External data is scored at the `(source_dataset, model)` slice level with a train-only classifier. Individual rows are never filtered by predicted confidence, because that would throw away hard examples from clean sources.
+8. Stress-tested `2×T4` memory and runtime envelopes. Every inference build runs a real `(batch_size, max_len)` forward stress test, asserts `torch.isfinite`, estimates full 5-fold wall-clock time, and checks that post-model VRAM falls back to `< 0.05 GiB`.
 
 ---
 
-<h2 id="blind-eval-collapse">3. War Story #1: The <code>0.800 CV → 0.482</code> Blind-Eval Collapse (<code>v1–v3</code> Autopsy)</h2>
+<h2 id="blind-eval-collapse">3. The <code>0.800 CV → 0.482</code> blind-eval collapse (<code>v1–v3</code> autopsy)</h2>
 
-The first three iterations (`v1` lossless TF-IDF/stylometry, `v2` frozen multi-layer LLM probes + Set Transformer, `v3` 3-family prompt-centered LoRA) traced a textbook-looking upward curve on local prompt-grouped 5-fold CV:
+The first three iterations (`v1` lossless TF-IDF/stylometry, `v2` frozen multi-layer LLM probes + Set Transformer, `v3` 3-family prompt-centered LoRA) produced what looked like a textbook upward curve on local prompt-grouped 5-fold CV:
 
-| Iteration | Architecture / Method | Dense Prompt-Clustered CV | Pure Single-Passage OOF | Blind Sparse Evaluation |
+| Iteration | Architecture / method | Dense prompt-clustered CV | Pure single-passage OOF | Blind sparse evaluation |
 | :--- | :--- | :---: | :---: | :---: |
 | `v1` Track 1 | Lossless char/word TF-IDF + 190-feat stylometry | — | `0.40079` | — |
 | `v2` Probes | Frozen multi-layer `Qwen3-4B / Gemma2-2B / GLM4-9B / Llama3.2-3B` | `0.59015` (Set L2) | `0.33336` (raw) | — |
 | `v3` LoRA (`s2`) | `Qwen3-14B` (`--in-batch-center`) | `0.67093` | `0.54975` (raw head) | — |
 | `v3` LoRA (`s2`) | `Gemma-2-9B` (`--in-batch-center`) | `0.66648` | `0.54123` (raw head) | — |
 | `v3` LoRA (`s2`) | `GLM-4-9B-0414` (`--in-batch-center`) | `0.64867` | `0.52382` (raw head) | — |
-| `v3` Ensemble | 3-Family Convex + 2-Round Transductive Cluster Sinkhorn | **`0.72945` (`~0.800` oracle clusters)** | `0.5675` (raw heads) | **`0.482`** |
-| **Control A/B** | Reference `0.730` stack vs. + Prompt-Group Soft Rebalance | — | — | **`0.730 → 0.714` (`-0.016`)** |
+| `v3` Ensemble | 3-family convex + 2-round transductive cluster Sinkhorn | `0.72945` (`~0.800` oracle clusters) | `0.5675` (raw heads) | `0.482` |
+| Control A/B | Reference `0.730` stack vs. + prompt-group soft rebalance | — | — | `0.730 → 0.714` (`-0.016`) |
 
-When the `v3` ensemble scored **`0.482`** on blind evaluation—a **`-0.318`** cliff from clustered CV—the first hypothesis was a corrupted adapter upload or broken inference hook. A key-by-key audit ruled that out immediately (`480` LoRA tensors + `37` head tensors intact, `0.00e+00` forward parity). The real failure was purely **geometric mismatch**:
+When the `v3` ensemble scored `0.482` on blind evaluation, a `-0.318` drop from clustered CV, my first guess was a corrupted adapter upload or a broken inference hook. A key-by-key audit ruled that out (`480` LoRA tensors + `37` head tensors intact, `0.00e+00` forward parity). The cause was a geometric mismatch:
 
-1. **Gradient starvation on the raw single-passage head:** `v3`'s `--in-batch-center` loss directed ~75% of gradient updates into `centered_cls_head` (which relied on subtracting an exact 18-model prompt mean). That left the standalone `raw_logits` heads of three 9B–14B models stuck at `0.524–0.550` (`0.5675` blended).
-2. **Cluster poisoning on sparse text (`0.5675 → 0.482`):** Because blind passages arrive at only `~1–2` per prompt, BGE cosine clustering merged unrelated prompts into synthetic clusters, subtracted invalid centroids, and let per-cluster Sinkhorn + 2-round transductive pseudo-labeling amplify errors by `-0.085`.
-3. **Controlled proof:** Bolting even a mild prompt-group soft rebalance (`lam=0.5, thr=0.90`) onto a strong `0.730` reference baseline immediately degraded blind accuracy from **`0.730 → 0.714`** (`-0.016`). That single controlled experiment ended the prompt-clustering branch permanently.
+1. Gradient starvation on the raw single-passage head. `v3`'s `--in-batch-center` loss sent ~75% of gradient updates into `centered_cls_head`, which depended on subtracting an exact 18-model prompt mean. That left the standalone `raw_logits` heads of the three 9B to 14B models stuck at `0.524–0.550` (`0.5675` blended).
+2. Cluster poisoning on sparse text (`0.5675 → 0.482`). Blind passages arrive at only `~1–2` per prompt, so BGE cosine clustering merged unrelated prompts into synthetic clusters, subtracted invalid centroids, and let per-cluster Sinkhorn plus 2-round transductive pseudo-labeling amplify the errors by `-0.085`.
+3. Controlled proof. Adding even a mild prompt-group soft rebalance (`lam=0.5, thr=0.90`) to a strong `0.730` reference baseline lowered blind accuracy from `0.730 → 0.714` (`-0.016`). After that experiment I dropped the prompt-clustering branch for good.
 
 ---
 
-<h2 id="t4-systems-bugs">4. War Story #2: Four Low-Level Systems Bugs Inside Offline <code>2×T4</code> Inference</h2>
+<h2 id="t4-systems-bugs">4. Four low-level systems bugs in offline <code>2×T4</code> inference</h2>
 
-Getting 5-fold ensembles of 8B–14B causal LMs to run reliably inside an offline `2× Tesla T4` (`15 GiB × 2`, `9h` wall-clock cap) exposed four subtle systems failures that never appear on a local laptop or A100/H200:
+Getting 5-fold ensembles of 8B to 14B causal LMs to run reliably on an offline `2× Tesla T4` (`15 GiB × 2`, `9h` wall-clock cap) exposed four systems failures that never show up on a laptop or on A100/H200:
 
-### Bug 1 — PyTorch's Silent 15× Tesla T4 BF16 Software Emulation
-In PyTorch 2.x, `torch.cuda.is_bf16_supported()` defaults to `including_emulation=True` and returns **`True` on Turing Tesla T4 (`sm_75`)**, even though Turing lacks hardware BF16 Tensor Cores. Running `Qwen3-14B` in emulated `bfloat16` crawled at **`19.8s/batch`**, pushing a 3-model 5-fold run past `14 hours` and causing two consecutive 9-hour timeouts.
+### Bug 1: PyTorch's silent 15× BF16 software emulation on Tesla T4
+In PyTorch 2.x, `torch.cuda.is_bf16_supported()` defaults to `including_emulation=True` and returns `True` on Turing Tesla T4 (`sm_75`), even though Turing has no hardware BF16 Tensor Cores. `Qwen3-14B` in emulated `bfloat16` ran at `19.8s/batch`, which pushed a 3-model 5-fold run past `14 hours` and caused two 9-hour timeouts in a row.
 
-**Fix:** Gate precision strictly on CUDA compute capability (`sm_80+` = Ampere/Hopper), forcing native `torch.float16` Tensor Cores on T4, and call `peft_base.merge_adapter()` / `unmerge_adapter()` around each fold (`0.00e+00` numerical diff, `+25–30%` free speedup):
+Fix: gate precision on CUDA compute capability (`sm_80+` = Ampere/Hopper), which forces native `torch.float16` Tensor Cores on T4, and call `peft_base.merge_adapter()` / `unmerge_adapter()` around each fold (`0.00e+00` numerical diff, `+25–30%` free speedup):
 
 ```python
 # notebooks/kaggle_submit_v4_single.ipynb
@@ -151,67 +149,67 @@ has_native_bf16 = torch.cuda.is_available() and torch.cuda.get_device_capability
 dtype = torch.bfloat16 if has_native_bf16 else torch.float16
 ```
 
-**Measured speedup:** `Qwen3-14B` batch latency dropped **`7.3×`** (`19.8s → 2.72s/batch`), slashing full 3-model 5-fold wall time from `>14h` to **`4h 15m`**.
+`Qwen3-14B` batch latency fell by `7.3×` (`19.8s → 2.72s/batch`), and full 3-model 5-fold wall time went from `>14h` to `4h 15m`.
 
-### Bug 2 — The 40-Minute GCS-FUSE `mmap` Deadlock
-Base weights mounted over GCS-FUSE (`/kaggle/input/datasets/...`, e.g., `glm-4-9b-0414`) deadlocked indefinitely (`40+` minutes at `0%` GPU) under `transformers 5.x`'s multi-threaded async `safetensors` `mmap()` loader.
+### Bug 2: the 40-minute GCS-FUSE `mmap` deadlock
+Base weights mounted over GCS-FUSE (`/kaggle/input/datasets/...`, e.g., `glm-4-9b-0414`) deadlocked indefinitely (`40+` minutes at `0%` GPU) under the multi-threaded async `safetensors` `mmap()` loader in `transformers 5.x`.
 
-**Fix:** Set `os.environ['HF_DEACTIVATE_ASYNC_LOAD'] = '1'` and pass `disable_mmap=('datasets' in str(base_path))` into `AutoModel.from_pretrained()`. Model load time dropped from infinite hang to **`196 seconds`**.
+Fix: set `os.environ['HF_DEACTIVATE_ASYNC_LOAD'] = '1'` and pass `disable_mmap=('datasets' in str(base_path))` into `AutoModel.from_pretrained()`. Model loading went from an indefinite hang to `196 seconds`.
 
-### Bug 3 — `PeftModel` CPU Re-Dispatch & `12.64 GiB` Cross-Model VRAM Leak
-With `max_memory={0: '13.2GiB', 1: '13.2GiB'}`, `Qwen3-14B` spilled 1–2 layers to CPU, causing `PeftModel.from_pretrained` to strip accelerate hooks and re-dispatch `embed_tokens` onto CPU after `in_dev` was cached. Between models, lingering local references (`decoder_layers`, `live_base`, `emb_mod`) leaked `12.64 GiB` into OOM on Model 2—while calling `remove_hook_from_module(peft_base, recurse=True)` crashed with `AttributeError: 'PeftModel' object has no attribute '_hf_hook'` because `PeftModel.__getattr__` delegates `hasattr` to `base` while `delattr` fails on `PeftModel`.
+### Bug 3: `PeftModel` CPU re-dispatch and a `12.64 GiB` cross-model VRAM leak
+With `max_memory={0: '13.2GiB', 1: '13.2GiB'}`, `Qwen3-14B` spilled 1 or 2 layers to CPU. `PeftModel.from_pretrained` then stripped the accelerate hooks and re-dispatched `embed_tokens` onto CPU after `in_dev` had already been cached. Between models, leftover local references (`decoder_layers`, `live_base`, `emb_mod`) leaked `12.64 GiB` and caused an OOM on Model 2. Calling `remove_hook_from_module(peft_base, recurse=True)` to clean up crashed with `AttributeError: 'PeftModel' object has no attribute '_hf_hook'`, because `PeftModel.__getattr__` delegates `hasattr` to `base` while `delattr` fails on `PeftModel`.
 
-**Fix:** Dispatch cleanly with `device_map='balanced'` and `{0: '13.7GiB', 1: '13.9GiB'}` (zero CPU offload), resolve `in_dev` *after* wrapping with `PeftModel`, tap intermediate layers directly onto CPU via zero-VRAM forward hooks (`output_hidden_states=False`), and tear down strictly via `remove_hook_from_module(base, recurse=True)` + explicit `del` + `gc.collect()` + `torch.cuda.ipc_collect()`. Post-model VRAM drops cleanly to **`0.01 GiB` per T4**.
+Fix: dispatch with `device_map='balanced'` and `{0: '13.7GiB', 1: '13.9GiB'}` (no CPU offload), resolve `in_dev` *after* wrapping with `PeftModel`, send intermediate layers straight to CPU through zero-VRAM forward hooks (`output_hidden_states=False`), and tear down only via `remove_hook_from_module(base, recurse=True)` + explicit `del` + `gc.collect()` + `torch.cuda.ipc_collect()`. Post-model VRAM now drops to `0.01 GiB` per T4.
 
-### Bug 4 — The Literal `\\n` Bash Escape Bug in `Qwen3-Embedding-8B`
-In `v4`, passing `--instruct-prefix "Instruct: ...\nQuery: "` through a shell command serialized a literal two-character `\\n` into `meta.json` instead of a real newline `\n`, silently breaking the instruction boundary that `Qwen3-Embedding-8B` was pretrained on. Decoding `args.instruct_prefix = args.instruct_prefix.replace("\\n", "\n")` in [`src/train_single_v4.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/train_single_v4.py#L254) (verified by an offline unit test) directly fueled `Qwen3-Embedding-8B`'s **`+0.031` unbiased OOF jump** (`~0.618 → 0.64867`) in `v5`.
+### Bug 4: the literal `\\n` bash escape bug in `Qwen3-Embedding-8B`
+In `v4`, passing `--instruct-prefix "Instruct: ...\nQuery: "` through a shell command wrote a literal two-character `\\n` into `meta.json` instead of a real newline `\n`. That broke the instruction boundary `Qwen3-Embedding-8B` was pretrained on, and nothing raised an error. Decoding it with `args.instruct_prefix = args.instruct_prefix.replace("\\n", "\n")` in [`src/train_single_v4.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/train_single_v4.py#L254) (checked by an offline unit test) fed directly into `Qwen3-Embedding-8B`'s `+0.031` unbiased OOF jump (`~0.618 → 0.64867`) in `v5`.
 
 ---
 
-<h2 id="v4-single-passage">5. Pure Single-Passage Architecture (<code>v4</code>): Multi-Depth Concatenation & First Proof</h2>
+<h2 id="v4-single-passage">5. Pure single-passage architecture (<code>v4</code>): multi-depth concatenation and the first result</h2>
 
-With the clustering trap eliminated and the `2×T4` runtime hardened, [`src/train_single_v4.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/train_single_v4.py) rebuilt the discriminative backbone from scratch:
+With the clustering trap removed and the `2×T4` runtime fixed, I rebuilt the discriminative backbone from scratch in [`src/train_single_v4.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/train_single_v4.py):
 
-1. **8-Depth Concatenated LayerNorm Head (`MultiDepthConcatLoRAClassifier`):** Rather than collapsing shallow and deep transformer layers into a single scalar weighted sum, the head taps `8` fractional depths (`[0.08, 0.17, 0.25, 0.35, 0.50, 0.67, 0.83, 1.00]`), pools each layer in FP32, applies a dedicated `nn.LayerNorm(H)` per depth, concatenates them into `(B, H × 8)` (`28,672–40,960` dims), and classifies via `5×` Multi-Sample Dropout (`0.10..0.30`) with a `0.10`-weighted auxiliary 6-lab loss.
-2. **Backbone-Matched Pooling:**
+1. 8-depth concatenated LayerNorm head (`MultiDepthConcatLoRAClassifier`). Instead of collapsing shallow and deep transformer layers into one scalar weighted sum, the head taps `8` fractional depths (`[0.08, 0.17, 0.25, 0.35, 0.50, 0.67, 0.83, 1.00]`), pools each layer in FP32, applies a separate `nn.LayerNorm(H)` per depth, concatenates them into `(B, H × 8)` (`28,672–40,960` dims), and classifies with `5×` multi-sample dropout (`0.10..0.30`) plus a `0.10`-weighted auxiliary 6-lab loss.
+2. Backbone-matched pooling:
    - `mean_no_bos` for base causal LMs (`Qwen3-14B-Base`, `Gemma-2-9B`, `GLM-4-9B-0414`, `Llama-3.1-8B`), masking token `0` (the causal-LM attention sink) before averaging.
    - `last_token` + `--append-eos` + real-`\n` `--instruct-prefix` with L2 normalization on the final depth for `Qwen3-Embedding-8B`.
-3. **Strategic Layer Truncation (`--keep-layers`):** Truncating `Qwen3-14B-Base` from `40 → 28` layers removes `30%` of training compute and `7.5 GiB` of inference VRAM without hurting attribution quality, because stylistic fingerprints concentrate in early-through-upper-middle blocks.
-4. **First Pure Single-Passage Proof (`v4`):** Just **one** 8B model (`qwen3_emb_8b_v4_s2`) trained on Colab A100 over `100k` external passages scored **`0.63422` OOF (`~0.618` unbiased)** and **`0.578`** on blind evaluation in `50 minutes`—a **`+0.096` leap** over the entire 3-model clustered `v3` ensemble (`0.482`)!
+3. Layer truncation (`--keep-layers`). Truncating `Qwen3-14B-Base` from `40 → 28` layers removes `30%` of training compute and `7.5 GiB` of inference VRAM without hurting attribution quality, because stylistic fingerprints concentrate in the early through upper-middle blocks.
+4. First pure single-passage result (`v4`). One 8B model (`qwen3_emb_8b_v4_s2`), trained on Colab A100 over `100k` external passages, scored `0.63422` OOF (`~0.618` unbiased) and `0.578` on blind evaluation in `50 minutes`. That is `+0.096` over the whole 3-model clustered `v3` ensemble (`0.482`).
 
-Decomposing the remaining `-0.040` unbiased OOF→blind gap immediately identified the three highest-leverage upgrades for `v5`:
+Breaking down the remaining `-0.040` gap between unbiased OOF and blind evaluation pointed to three upgrades for `v5`:
 1. Fix the literal `\\n` prompt escape bug.
-2. Eliminate `+0.015` Stage-2 max-of-4-epochs validation selection bias via `--save-last-epoch`.
-3. Audit and gate all `77` heterogeneous community sources inside the external training pool!
+2. Remove the `+0.015` Stage-2 selection bias from taking the best of 4 epochs, using `--save-last-epoch`.
+3. Audit and gate all `77` heterogeneous community sources in the external training pool.
 
 ---
 
-<h2 id="data-curation">6. Data Curation (<code>v5</code>): 77-Source Domain-Fidelity Auditing (<code>ext_v5_hq.parquet</code>)</h2>
+<h2 id="data-curation">6. Data curation (<code>v5</code>): auditing 77 sources for domain fidelity (<code>ext_v5_hq.parquet</code>)</h2>
 
-Community-collected LLM corpora (`348,023` passages across `77` sources in Open Pool v20) mix high-fidelity API captures with noisy slices generated under mismatched system prompts, disabled reasoning flags (`kimi-k3` `gen_reasoning=off`), altered temperatures, or aggressive post-processing. Training indiscriminately on noisy slices drags down blind generalization.
+Community-collected LLM corpora (`348,023` passages across `77` sources in Open Pool v20) mix high-fidelity API captures with noisy slices generated under mismatched system prompts, disabled reasoning flags (`kimi-k3` `gen_reasoning=off`), different temperatures, or heavy post-processing. Training on all of it without filtering hurts blind generalization.
 
-In [`src/prepare_v5_hq.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/prepare_v5_hq.py), I built a **strictly leak-free, train-only domain-fidelity auditor**:
+In [`src/prepare_v5_hq.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/prepare_v5_hq.py), I built a leak-free domain-fidelity auditor that sees only training data:
 
-1. Fit a lossless char `(2,5)` + word `(1,2)` TF-IDF + `190`-feature stylometry `LogisticRegression` exclusively on the `2,699` reference passages (5-fold prompt-grouped OOF BAcc = `0.3249`), recording each model's baseline recall <em>R</em><sub>ref</sub>[<em>m</em>] and mean true-class probability <em>p̄</em><sub>ref</sub>[<em>m</em>].
-2. Apply hard hygiene filters (no near-reference prompt overlap `max_cos_train < 0.60`, `36–275` words, zero `\n` or `**` markdown, drop `kimi-k3` `gen_reasoning=off`, deduplicate `(prompt_canon, model)` and exact text) → **`260,087` clean passages across `66` sources (`560` `(source, model)` slices)**.
+1. Fit a lossless char `(2,5)` + word `(1,2)` TF-IDF + `190`-feature stylometry `LogisticRegression` only on the `2,699` reference passages (5-fold prompt-grouped OOF BAcc = `0.3249`), recording each model's baseline recall <em>R</em><sub>ref</sub>[<em>m</em>] and mean true-class probability <em>p̄</em><sub>ref</sub>[<em>m</em>].
+2. Apply hard hygiene filters (no near-reference prompt overlap `max_cos_train < 0.60`, `36–275` words, no `\n` or `**` markdown, drop `kimi-k3` `gen_reasoning=off`, deduplicate `(prompt_canon, model)` and exact text). This leaves `260,087` clean passages across `66` sources (`560` `(source, model)` slices).
 3. Compute empirical-Bayes shrunk slice fidelity against the train-only oracle:
    <div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><mtext>fidelity</mtext><mo>(</mo><mi>s</mi><mo>,</mo><mi>m</mi><mo>)</mo><mo>=</mo><mn>0.5</mn><mo>·</mo><mfrac><mrow><mtext>recog_rate</mtext><mo>(</mo><mi>s</mi><mo>,</mo><mi>m</mi><mo>)</mo></mrow><mrow><msub><mi>R</mi><mtext>ref</mtext></msub><mo>[</mo><mi>m</mi><mo>]</mo></mrow></mfrac><mo>+</mo><mn>0.5</mn><mo>·</mo><mfrac><mrow><msub><mover><mi>p</mi><mo>¯</mo></mover><mtext>claimed</mtext></msub><mo>(</mo><mi>s</mi><mo>,</mo><mi>m</mi><mo>)</mo></mrow><mrow><msub><mover><mi>p</mi><mo>¯</mo></mover><mtext>ref</mtext></msub><mo>[</mo><mi>m</mi><mo>]</mo></mrow></mfrac></math></div>
-4. **Gate strictly at the `(source, model)` slice level** (`floor = 0.58`, relaxed to `0.46` for rarer classes `qwen3.8-max`, `gemini-3.7-flash`, `kimi-k3`)—never dropping individual rows by per-row confidence, so genuinely hard passages from clean sources remain intact.
+4. Gate at the `(source, model)` slice level (`floor = 0.58`, relaxed to `0.46` for the rarer classes `qwen3.8-max`, `gemini-3.7-flash`, `kimi-k3`). Individual rows are never dropped by per-row confidence, so hard passages from clean sources stay in.
 
-The audit exposed stark quality variance across sources ([`open_pool_v20_source_fidelity.csv`](https://github.com/richardyliu/Name-That-LLM/blob/main/data/processed/open_pool_v20_source_fidelity.csv)):
+The audit showed large quality differences between sources ([`open_pool_v20_source_fidelity.csv`](https://github.com/richardyliu/Name-That-LLM/blob/main/data/processed/open_pool_v20_source_fidelity.csv)):
 
-| Slice Tier | Example External Sources | Rows | Weighted Fidelity | Min Slice Fidelity | Action |
+| Slice tier | Example external sources | Rows | Weighted fidelity | Min slice fidelity | Action |
 | :--- | :--- | ---: | ---: | ---: | :--- |
-| **Bottom (Noisy)** | `kilupy/ntl-18-model-corpus` | `3,359` | `0.598` | **`0.224`** | Dropped noisy slices |
-| **Bottom (Noisy)** | `prvsiyan/prvsiyans-extended...` | `4,583` | `0.715` | **`0.302`** | Dropped noisy slices |
-| **Bottom (Noisy)** | `trnhip/ntl-proxy-gen` | `1,359` | `0.721` | **`0.362`** | Dropped noisy slices |
-| **Bottom (Noisy)** | `kilupy/ntl-claude-family...` | `14,148` | `0.597` | **`0.465`** | Dropped noisy slices |
-| **Top (Golden)** | `kaanefekeles/ntl-claude-ap...` | `18,649` | **`0.901`** | `0.756` | Kept + upweighted |
-| **Top (Golden)** | `elliotthankinson/ntl-exact...` | `7,537` | **`0.904`** | `0.442` | Clean slices kept |
-| **Top (Golden)** | `kiffaz210/ntl-glm53-nebius...` | `3,512` | **`0.895`** | `0.839` | Kept + upweighted |
-| **Top (Golden)** | `drjcfmd/ntl-generated-v2` | `20,072` | **`0.866`** | `0.491` | Clean slices kept |
+| Bottom (noisy) | `kilupy/ntl-18-model-corpus` | `3,359` | `0.598` | `0.224` | Dropped noisy slices |
+| Bottom (noisy) | `prvsiyan/prvsiyans-extended...` | `4,583` | `0.715` | `0.302` | Dropped noisy slices |
+| Bottom (noisy) | `trnhip/ntl-proxy-gen` | `1,359` | `0.721` | `0.362` | Dropped noisy slices |
+| Bottom (noisy) | `kilupy/ntl-claude-family...` | `14,148` | `0.597` | `0.465` | Dropped noisy slices |
+| Top (golden) | `kaanefekeles/ntl-claude-ap...` | `18,649` | `0.901` | `0.756` | Kept + upweighted |
+| Top (golden) | `elliotthankinson/ntl-exact...` | `7,537` | `0.904` | `0.442` | Clean slices kept |
+| Top (golden) | `kiffaz210/ntl-glm53-nebius...` | `3,512` | `0.895` | `0.839` | Kept + upweighted |
+| Top (golden) | `drjcfmd/ntl-generated-v2` | `20,072` | `0.866` | `0.491` | Clean slices kept |
 
-**Outcome:** Pruned **`23,252` low-fidelity rows (`8.9%`)** and produced `data/processed/ext_v5_hq.parquet`: **`157,221` fidelity-weighted rows (`79.1 MB`)**, balanced across all 18 classes (`4,059` on rarest `qwen3.8-max`, `5,474–10,000` across the other 17 classes).
+The audit pruned `23,252` low-fidelity rows (`8.9%`) and produced `data/processed/ext_v5_hq.parquet`: `157,221` fidelity-weighted rows (`79.1 MB`), balanced across all 18 classes (`4,059` on the rarest, `qwen3.8-max`, and `5,474–10,000` across the other 17).
 
 <figure class="research-figure">
   <div class="research-figure__frame">
@@ -222,31 +220,31 @@ The audit exposed stark quality variance across sources ([`open_pool_v20_source_
 
 ---
 
-<h2 id="h200-scaling">7. Scaling <code>v5</code> on <code>2× NVIDIA H200 NVL (140 GB)</code>: Orthogonal Families & Compute Economics</h2>
+<h2 id="h200-scaling">7. Scaling <code>v5</code> on <code>2× NVIDIA H200 NVL (140 GB)</code>: orthogonal families and compute cost</h2>
 
-Most community attribution stacks cluster heavily around Qwen checkpoints (5 Qwen variants + 1 Llama-3.1, zero Google Gemma-2, zero Zhipu GLM-4). To maximize true representation diversity, Wave 1 paired four genuinely distinct tokenizer and pretraining families—all deployable in native FP16 on `2×T4`.
+Most community attribution stacks lean heavily on Qwen checkpoints (5 Qwen variants + 1 Llama-3.1, no Google Gemma-2, no Zhipu GLM-4). To get more diverse representations, Wave 1 paired four distinct tokenizer and pretraining families, all deployable in native FP16 on `2×T4`.
 
-### Cloud GPU Selection, Scheduling, and Operational War Stories
-- **Marketplace pricing & hardware choice:** Filtering out Vast.ai's `Secure Cloud Only` toggle while retaining `Verified Only` + `Reliability ≥ 99.15%` + `On-Demand` dropped `2× H200 NVL (140 GB)` pricing from **`$11.717/hr` → `$7.343/hr`** (`-37.3%`, `4,954 Mbps` download, `344 GB` RAM, `7.6 GB/s` NVMe, `220 GB` disk).
-- **Why `140 GB` VRAM mattered in practice:** Disabling gradient checkpointing (`--no-grad-ckpt`) yielded a `~1.45×` wall-clock speedup, but `Gemma-2-9B (42L eager)` consumed **`105.8 GiB` VRAM**—which would have immediately OOM'd an 80 GiB H100. On `140 GB` H200 NVL, both GPUs stayed pinned at **`492–501 W / 500 W`**, **`98–100%` GPU-Util**, and `70–80°C`, pulling full 18–28 GB checkpoints in `21–65 seconds`.
-- **Two architecture traps caught *before* spending GPU hours:**
-  1. Checking `transformers.models.gemma2.modeling_gemma2` before launch confirmed `sdpa` warns on Gemma-2's `attn_logit_softcapping=50.0`, so `Gemma-2-9B` was pinned to `--attn-impl eager` for bit-exact parity with `2×T4` inference.
-  2. Inspecting `Qwen3.5-9B`'s `config.json` before Phase 2 revealed it wraps text layers inside a multimodal `Qwen3_5ForConditionalGeneration` (`text_config` / `language_model`), saving an hour-2 H200 crash by keeping Phase 2 strictly on verified pure-text `AutoModel` backbones (`Qwen3-32B`, `Gemma-2-27B`, `Qwen2.5-14B`).
-- **Disk hygiene & staging catch:** Pinning `export HF_HOME="$(pwd)/.hf_cache"` kept `~105 GB` of HuggingFace weights inside the `220 GB` workspace rather than overflowing the root container disk. At the very end of the session, an aborted background download of `Qwen3-32B` (`~65 GB`) triggered `[Errno 28] No space left on device` while staging the 20 LoRA folds into `/tmp`; clearing `.hf_cache` immediately freed `136 GB` while leaving every trained checkpoint untouched in `outputs/`.
+### Choosing and running cloud GPUs
+- Marketplace pricing and hardware. Turning off Vast.ai's `Secure Cloud Only` toggle while keeping `Verified Only` + `Reliability ≥ 99.15%` + `On-Demand` dropped `2× H200 NVL (140 GB)` pricing from `$11.717/hr` → `$7.343/hr` (`-37.3%`, `4,954 Mbps` download, `344 GB` RAM, `7.6 GB/s` NVMe, `220 GB` disk).
+- Why `140 GB` of VRAM mattered. Disabling gradient checkpointing (`--no-grad-ckpt`) gave a `~1.45×` wall-clock speedup, but `Gemma-2-9B (42L eager)` used `105.8 GiB` of VRAM, which would have OOM'd an 80 GiB H100 right away. On the `140 GB` H200 NVL, both GPUs stayed at `492–501 W / 500 W`, `98–100%` GPU-Util, and `70–80°C`, and pulled full 18 to 28 GB checkpoints in `21–65 seconds`.
+- Two architecture traps I caught before spending GPU hours:
+  1. Checking `transformers.models.gemma2.modeling_gemma2` before launch confirmed that `sdpa` warns on Gemma-2's `attn_logit_softcapping=50.0`, so I pinned `Gemma-2-9B` to `--attn-impl eager` for bit-exact parity with `2×T4` inference.
+  2. Inspecting `Qwen3.5-9B`'s `config.json` before Phase 2 showed that it wraps its text layers inside a multimodal `Qwen3_5ForConditionalGeneration` (`text_config` / `language_model`). Keeping Phase 2 on verified text-only `AutoModel` backbones (`Qwen3-32B`, `Gemma-2-27B`, `Qwen2.5-14B`) avoided an H200 crash in hour 2.
+- Disk hygiene. Pinning `export HF_HOME="$(pwd)/.hf_cache"` kept `~105 GB` of HuggingFace weights inside the `220 GB` workspace instead of overflowing the root container disk. At the end of the session, an aborted background download of `Qwen3-32B` (`~65 GB`) triggered `[Errno 28] No space left on device` while I was staging the 20 LoRA folds into `/tmp`. Clearing `.hf_cache` freed `136 GB` and left every trained checkpoint in `outputs/` untouched.
 
-### Two-Stage `v5` Training Recipe & Complete Calibration Table
+### Two-stage `v5` training recipe and calibration table
 
-Every `v5` backbone followed the same disciplined two-stage recipe in [`src/train_single_v4.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/train_single_v4.py):
-- **Stage 1 (Shared External Pre-Finetuning):** `157,221` rows from `ext_v5_hq.parquet` × `2` full epochs (`314,442` row-passes, `9,826` optimizer steps at effective batch size `32`), inverse-class-frequency × `source_fidelity × match_weight` sample weighting, differential learning rates (`head_lr = 3 × lora_lr`), TF32 + BF16, and `eval_every = 1/3 epoch` zero-shot tracking on reference Fold 0.
-- **Stage 2 (5-Fold Unbiased Reference Calibration):** Loaded directly from `stage1_best/lora` + `head.pt` + `meta.json` (auto-inheriting `keep_layers`, `tap_layers`, `pool_mode`, `instruct_prefix`, `append_eos`, `max_len`), fine-tuned for a fixed `2` epochs on each prompt-grouped fold with `--save-last-epoch` (eliminating validation-epoch cherry-picking).
+Every `v5` backbone used the same two-stage recipe in [`src/train_single_v4.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/train_single_v4.py):
+- Stage 1 (shared external pre-finetuning): `157,221` rows from `ext_v5_hq.parquet` × `2` full epochs (`314,442` row-passes, `9,826` optimizer steps at effective batch size `32`), inverse-class-frequency × `source_fidelity × match_weight` sample weighting, differential learning rates (`head_lr = 3 × lora_lr`), TF32 + BF16, and `eval_every = 1/3 epoch` zero-shot tracking on reference Fold 0.
+- Stage 2 (5-fold unbiased reference calibration): loaded from `stage1_best/lora` + `head.pt` + `meta.json` (inheriting `keep_layers`, `tap_layers`, `pool_mode`, `instruct_prefix`, `append_eos`, `max_len` automatically), then fine-tuned for a fixed `2` epochs on each prompt-grouped fold with `--save-last-epoch`, so no validation epoch gets cherry-picked.
 
-| Model Family | Config & H200 Telemetry | Stage-1 Zero-Shot Fold0 (Ep 1 → Ep 2) | Stage-2 Unbiased 5-Fold OOF | Calibrated Temp `T` & LogLoss | Pure 4-Model `v5` Weight |
+| Model family | Config & H200 telemetry | Stage-1 zero-shot Fold0 (Ep 1 → Ep 2) | Stage-2 unbiased 5-fold OOF | Calibrated temp `T` & LogLoss | Pure 4-model `v5` weight |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| **`qwen3_emb_8b_v5_s2`** (`Qwen3-Embedding-8B`) | `36L`, `last_token`, **fixed `\n`**, `max_len=448`, `r=24`, `32.2 rows/s`, `78.1 GiB` | `0.4763 → 0.63595` | **`0.64867`** | `T=0.938` · **`LL 0.9473`** | **`0.3680`** |
-| **`gemma2_9b_v5_s2`** (`Gemma-2-9B`) | `42L`, **`eager` softcapping**, `256k` vocab, `max_len=384`, `r=24`, `24.1 rows/s`, `105.8 GiB` | `0.5360 → 0.61762` (`0.6246` 5f zero-shot!) | **`0.64571`** | `T=0.967` · `LL 0.9602` | **`0.2935`** |
-| **`qwen3_14b_v5_s2`** (`Qwen3-14B-Base`) | `keep=28/40L`, `mean_no_bos`, `max_len=384`, `r=32`, `29.9 rows/s`, `77.9 GiB` | `0.5712 → 0.62861` (`0.6265` 5f zero-shot!) | **`0.64127`** | `T=0.944` · `LL 0.9719` | **`0.2426`** |
-| **`glm4_9b_v5_s2`** (`GLM-4-9B-0414`) | `40L`, `mean_no_bos`, `max_len=384`, `r=24`, `28.9 rows/s`, `80.8 GiB` | **`0.58008`** (Ep 1 peak — highest Ep 1!) | **`0.61423`** | `T=0.873` · `LL 1.0477` | **`0.0960`** |
-| **4-Family `v5` Pure Blend** | Native FP16 `2×T4` runtime `~3.8h` total (zero clustering) | — | **`0.67165`** | **`LL 0.8602`** (`-0.087` vs best solo!) | `1.0000` |
+| `qwen3_emb_8b_v5_s2` (`Qwen3-Embedding-8B`) | `36L`, `last_token`, fixed `\n`, `max_len=448`, `r=24`, `32.2 rows/s`, `78.1 GiB` | `0.4763 → 0.63595` | `0.64867` | `T=0.938` · `LL 0.9473` | `0.3680` |
+| `gemma2_9b_v5_s2` (`Gemma-2-9B`) | `42L`, `eager` softcapping, `256k` vocab, `max_len=384`, `r=24`, `24.1 rows/s`, `105.8 GiB` | `0.5360 → 0.61762` (`0.6246` 5f zero-shot) | `0.64571` | `T=0.967` · `LL 0.9602` | `0.2935` |
+| `qwen3_14b_v5_s2` (`Qwen3-14B-Base`) | `keep=28/40L`, `mean_no_bos`, `max_len=384`, `r=32`, `29.9 rows/s`, `77.9 GiB` | `0.5712 → 0.62861` (`0.6265` 5f zero-shot) | `0.64127` | `T=0.944` · `LL 0.9719` | `0.2426` |
+| `glm4_9b_v5_s2` (`GLM-4-9B-0414`) | `40L`, `mean_no_bos`, `max_len=384`, `r=24`, `28.9 rows/s`, `80.8 GiB` | `0.58008` (peak at Ep 1, the highest Ep 1 score) | `0.61423` | `T=0.873` · `LL 1.0477` | `0.0960` |
+| 4-family `v5` pure blend | Native FP16 `2×T4` runtime `~3.8h` total (zero clustering) | — | `0.67165` | `LL 0.8602` (`-0.087` vs. best solo) | `1.0000` |
 
 <figure class="research-figure">
   <div class="research-figure__frame">
@@ -255,37 +253,37 @@ Every `v5` backbone followed the same disciplined two-stage recipe in [`src/trai
   <figcaption>H200 Stage-1 Learning Curves and Level-1 Nested-CV Orthogonal Ensemble Weights</figcaption>
 </figure>
 
-### Four Live Engineering Decisions Made During the `v5` Run
-1. **Resisting the temptation to cut Stage 1 to 1 epoch:** At minute 15, real `rows/s` telemetry (`29.9` on 14B, `24.1` on Gemma-2) showed that `157k × 2 epochs` took ~`3.1–3.8h` per model rather than the original `100k`-row estimate. Choosing to let Epoch 2 finish proved decisive: cosine LR decay alone lifted zero-shot Fold 0 by **`+0.0574` on `Qwen3-14B`** (`0.5712 → 0.6286`) and **`+0.0816` on `Gemma-2-9B`** (`0.5360 → 0.6176`).
-2. **Mid-run Stage-2 learning-rate correction (`2.0e-5 → 1.5e-5`):** Watching `gemma2_9b_v5_s2` peak at Ep 01 (`0.64815 / 0.65000`, loss `1.27`) and dip `-0.006` at Ep 02 (`loss 0.82`) exposed mild Epoch-2 overfitting on `2,160` reference rows. Lowering Stage-2 LR to `1.5e-5` on `glm4_9b_v5_s2` produced a **monotonic `Ep1 → Ep2` gain on all 5 folds** (`0.621→0.638`, `0.598→0.609`, `0.624→0.633`, `0.596→0.604`, `0.580→0.587`) with zero overfitting.
-3. **Zero-idle GPU piggybacking:** Because GPU 0 (`qwen3_14b + qwen3_emb_8b`) finished `~3.5 hours` ahead of GPU 1, we shipped a `20 KB` patch onto free GPU 0 the exact minute `qwen3_emb_8b_v5_s2` exited (`0.64867`) and extracted all four 24-feature Ref-NLL tables in `275 seconds` at zero incremental rental cost.
-4. **Checkpoint-first budget discipline:** When the cloud instance paused at `6.6h` (`~$50` spent), all three completed 5-fold models, all four Ref-NLL tables, and `glm4_9b_v5/stage1_best` (`0.58008`) survived on disk. Rather than burning another `$24+` blindly on `Qwen3-32B` before validating our 4-family stack on blind text, we spent just `10 minutes` (`~$1.30`) running `GLM-4-9B` Stage 2, verified the upload, and immediately destroyed the instance.
+### Four decisions made during the `v5` run
+1. Not cutting Stage 1 to 1 epoch. At minute 15, measured `rows/s` (`29.9` on 14B, `24.1` on Gemma-2) showed that `157k × 2 epochs` would take ~`3.1–3.8h` per model; my original estimate had assumed `100k` rows. I let Epoch 2 finish, and it paid off: cosine LR decay alone lifted zero-shot Fold 0 by `+0.0574` on `Qwen3-14B` (`0.5712 → 0.6286`) and by `+0.0816` on `Gemma-2-9B` (`0.5360 → 0.6176`).
+2. Lowering the Stage-2 learning rate mid-run (`2.0e-5 → 1.5e-5`). `gemma2_9b_v5_s2` peaked at Ep 01 (`0.64815 / 0.65000`, loss `1.27`) and dipped `-0.006` at Ep 02 (`loss 0.82`), a sign of mild Epoch-2 overfitting on `2,160` reference rows. With Stage-2 LR lowered to `1.5e-5`, `glm4_9b_v5_s2` improved from `Ep1 → Ep2` on all 5 folds (`0.621→0.638`, `0.598→0.609`, `0.624→0.633`, `0.596→0.604`, `0.580→0.587`) with no overfitting.
+3. Using idle GPU time. GPU 0 (`qwen3_14b + qwen3_emb_8b`) finished `~3.5 hours` before GPU 1, so the minute `qwen3_emb_8b_v5_s2` exited (`0.64867`) I shipped a `20 KB` patch to GPU 0 and extracted all four 24-feature Ref-NLL tables in `275 seconds` at no extra rental cost.
+4. Checkpointing before spending more. When the cloud instance paused at `6.6h` (`~$50` spent), all three finished 5-fold models, all four Ref-NLL tables, and `glm4_9b_v5/stage1_best` (`0.58008`) were safe on disk. Instead of spending another `$24+` on `Qwen3-32B` before validating the 4-family stack on blind text, I spent `10 minutes` (`~$1.30`) running `GLM-4-9B` Stage 2, verified the upload, and destroyed the instance.
 
 ---
 
-<h2 id="token-likelihoods">8. Phase 2: Generative Token Likelihoods (<code>PB115</code> + 4-Family Fast-DetectGPT Curvature)</h2>
+<h2 id="token-likelihoods">8. Phase 2: generative token likelihoods (<code>PB115</code> + 4-family Fast-DetectGPT curvature)</h2>
 
-Discriminative 8B–14B classifiers alone hit a structural ceiling around `0.69–0.73` blind accuracy: supervised fine-tuning on `2,699` labeled passages cannot recover the exact next-token probability geometry of open-weight target models. Phase 2 introduces **two orthogonal generative likelihood stages**:
+Discriminative 8B to 14B classifiers alone plateau around `0.69–0.73` blind accuracy, because supervised fine-tuning on `2,699` labeled passages cannot recover the exact next-token probability geometry of the open-weight target models. Phase 2 adds two orthogonal generative likelihood stages:
 
-### Pillar 2A — PB115 (`GLM-5.3` + `GLM-5.3-Flash`, [`src/pb115_engine.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/pb115_engine.py))
-Using the `115` token-aligned generative features (`54` summary/diff + `61` paired head-32/tail-32/high-entropy/Fast-DetectGPT/rank-diff features computed from quantized `GLM-5.3` and `GLM-5.3-Flash` weights), we fit two strictly prompt-grouped 5-fold classifiers (`LogisticRegression + LightGBM` blend):
-- An **18-class generative likelihood head** (`ll_18`, standalone OOF = `0.24378`)
-- A **dedicated 3-class `[Other, glm-5.3, glm-5.3-flash]` marginal log-odds head** (`ll_m3`, 5-fold OOF BAcc = **`0.81082`**, ROC-AUC: **`glm-5.3 = 0.95210`**, **`glm-5.3-flash = 0.93071`**)
+### Pillar 2A: PB115 (`GLM-5.3` + `GLM-5.3-Flash`, [`src/pb115_engine.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/pb115_engine.py))
+From the `115` token-aligned generative features (`54` summary/diff + `61` paired head-32/tail-32/high-entropy/Fast-DetectGPT/rank-diff features computed from quantized `GLM-5.3` and `GLM-5.3-Flash` weights), I fit two prompt-grouped 5-fold classifiers (`LogisticRegression + LightGBM` blend):
+- An 18-class generative likelihood head (`ll_18`, standalone OOF = `0.24378`)
+- A 3-class `[Other, glm-5.3, glm-5.3-flash]` marginal log-odds head (`ll_m3`, 5-fold OOF BAcc = `0.81082`, ROC-AUC `glm-5.3 = 0.95210`, `glm-5.3-flash = 0.93071`)
 
-To stay fast on `2×T4`, we gate PB115 strictly to the **top `40%` of passages ranked by reader `P(glm-5.3) + P(glm-5.3-flash)`** (`max_cover=0.40`, ~35–40 min on `2×T4`). Evaluated strictly via nested 5-fold CV on top of our **full 4-family `v5` + 4-family Ref-NLL + Track 1** stack ([`src/train_meta_stacker.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/train_meta_stacker.py)):
+To keep `2×T4` runtime down, PB115 runs only on the top `40%` of passages ranked by reader `P(glm-5.3) + P(glm-5.3-flash)` (`max_cover=0.40`, ~35 to 40 min on `2×T4`). I evaluated it with nested 5-fold CV on top of the full 4-family `v5` + 4-family Ref-NLL + Track 1 stack ([`src/train_meta_stacker.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/train_meta_stacker.py)):
 
-| Pipeline Stage (Zero Test Clustering, Strict Nested 5-Fold CV) | Full 5-Fold OOF BAcc | LogLoss | 20× Realistic `1–2/Prompt` Skewed Mean | Std |
+| Pipeline stage (no test clustering, strict nested 5-fold CV) | Full 5-fold OOF BAcc | LogLoss | 20× realistic `1–2/Prompt` skewed mean | Std |
 | :--- | :---: | :---: | :---: | :---: |
-| 1. 4-Family Readers + 4-Family Ref-NLL + Track 1 | `0.67165` | `0.8495` | `0.65747` | `0.03374` |
-| **2. + PB115 Hybrid (`40%` Coverage)** | **`0.72128` (`+0.04963`)** | **`0.7637`** | **`0.71113` (`+0.05366`)** | `0.03079` |
-| 2b. + PB115 Hybrid (`100%` Coverage Upper Bound) | `0.72238` | `0.7682` | `0.70771` | `0.02935` |
-| 3. + PB115 (`40%`) + Mild Global Sinkhorn (`0.25 / 0.35`) | `0.72128` | `0.7630` | `0.70830` | **`0.02910`** |
-| **4. + PB115 + Mass-Preserving Stylo Sibling Residual + Mild Sinkhorn** | **`0.72202`** | **`0.7625`** | **`0.70992`** | `0.03010` |
+| 1. 4-family readers + 4-family Ref-NLL + Track 1 | `0.67165` | `0.8495` | `0.65747` | `0.03374` |
+| 2. + PB115 hybrid (`40%` coverage) | `0.72128` (`+0.04963`) | `0.7637` | `0.71113` (`+0.05366`) | `0.03079` |
+| 2b. + PB115 hybrid (`100%` coverage upper bound) | `0.72238` | `0.7682` | `0.70771` | `0.02935` |
+| 3. + PB115 (`40%`) + mild global Sinkhorn (`0.25 / 0.35`) | `0.72128` | `0.7630` | `0.70830` | `0.02910` |
+| 4. + PB115 + mass-preserving stylo sibling residual + mild Sinkhorn | `0.72202` | `0.7625` | `0.70992` | `0.03010` |
 
-Notably, **`40%` coverage matches `100%` coverage on full OOF (`0.7213` vs `0.7224`) and actually beats it on realistic `1–2/prompt` skewed evaluations (`0.7111` vs `0.7077`) and LogLoss (`0.7637` vs `0.7682`)** while cutting test-time compute by `60%`.
+At `40%` coverage, PB115 matches `100%` coverage on full OOF (`0.7213` vs `0.7224`), beats it on the realistic `1–2/prompt` skewed evaluations (`0.7111` vs `0.7077`) and on LogLoss (`0.7637` vs `0.7682`), and needs `60%` less test-time compute.
 
-### Pillar 2B — Multi-Family Reference Causal-LM NLL & Closed-Form Fast-DetectGPT Curvature ([`src/extract_ref_nll.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/extract_ref_nll.py))
-PB115 only measures likelihood under the Zhipu GLM family. To extend generative curvature across **all 6 labs**, [`src/extract_ref_nll.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/extract_ref_nll.py) extracts **24 exact generative statistics per open-weight Causal LM in a single forward pass**—computing analytical Fast-DetectGPT curvature directly from the full vocabulary softmax with zero perturbation sampling:
+### Pillar 2B: multi-family reference causal-LM NLL and closed-form Fast-DetectGPT curvature ([`src/extract_ref_nll.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/extract_ref_nll.py))
+PB115 only measures likelihood under the Zhipu GLM family. To extend generative curvature to all 6 labs, [`src/extract_ref_nll.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/extract_ref_nll.py) extracts 24 exact generative statistics per open-weight causal LM in a single forward pass. It computes Fast-DetectGPT curvature analytically from the full-vocabulary softmax, with no perturbation sampling:
 
 ```python
 # src/extract_ref_nll.py — exact closed-form analytical Fast-DetectGPT curvature in 1 forward pass
@@ -298,31 +296,31 @@ sig = torch.sqrt(var.clamp(min=1e-6))
 fdg = (tok_lp.sum() - mu.sum()) / math.sqrt(float(np.square(sig).sum()) + 1e-6)
 ```
 
-On 1×H200 NVL, scoring all `2,699` reference passages across **4 orthogonal open-weight Causal LMs** finished in **275 seconds total**:
-- `ref_qwen14b_train.parquet` (`Qwen/Qwen3-14B-Base`): **`86.3 s`** (`(2699, 25)`)
-- `ref_gemma2_train.parquet` (`unsloth/gemma-2-9b`, `eager`): **`65.1 s`** (`(2699, 25)`)
-- `ref_glm4_train.parquet` (`zai-org/GLM-4-9B-0414`): **`68.9 s`** (`(2699, 25)`)
-- `ref_llama31_train.parquet` (`unsloth/Meta-Llama-3.1-8B`): **`55.1 s`** (`(2699, 25)`)
+On 1×H200 NVL, scoring all `2,699` reference passages with 4 orthogonal open-weight causal LMs took 275 seconds in total:
+- `ref_qwen14b_train.parquet` (`Qwen/Qwen3-14B-Base`): `86.3 s` (`(2699, 25)`)
+- `ref_gemma2_train.parquet` (`unsloth/gemma-2-9b`, `eager`): `65.1 s` (`(2699, 25)`)
+- `ref_glm4_train.parquet` (`zai-org/GLM-4-9B-0414`): `68.9 s` (`(2699, 25)`)
+- `ref_llama31_train.parquet` (`unsloth/Meta-Llama-3.1-8B`): `55.1 s` (`(2699, 25)`)
 
-Paired with cross-family deltas (`xdelta:{p1}-{p2}:{lp_mean, lp_q50, bpc, fdg, ent_mean, top1}`), [`src/train_meta_stacker.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/train_meta_stacker.py) builds a `132`-feature generative table (`0.21152` standalone 18-class OOF) and feeds it into strict nested 5-fold L-BFGS-B convex optimization alongside our readers and lossless stylometry:
+Together with cross-family deltas (`xdelta:{p1}-{p2}:{lp_mean, lp_q50, bpc, fdg, ent_mean, top1}`), [`src/train_meta_stacker.py`](https://github.com/richardyliu/Name-That-LLM/blob/main/src/train_meta_stacker.py) builds a `132`-feature generative table (`0.21152` standalone 18-class OOF) and feeds it into strict nested 5-fold L-BFGS-B convex optimization alongside the readers and the lossless stylometry:
 
-| Level-1 Component | Solo 5-Fold OOF | Nested-CV Weight | Why It Earns Weight |
+| Level-1 component | Solo 5-fold OOF | Nested-CV weight | Why it gets weight |
 | :--- | :---: | :---: | :--- |
-| **`gemma2_9b_v5_s2`** | `0.64571` | **`0.2374`** | **#1 ensemble weight!** Google 256k tokenizer & pretraining errors are uniquely orthogonal to Qwen |
-| **`qwen3_emb_8b_v5_s2`** | **`0.64867`** | **`0.2281`** | Strongest solo model (`last_token` + fixed `\n` + `max_len=448`) |
-| **`qwen3_14b_v5_s2`** | `0.64127` | **`0.1931`** | High-capacity `28L` `r=32` `mean_no_bos` anchor |
-| `qwen3_emb_8b_v4_s2` | `0.63422` | `0.1286` | Distinct `100k` data subset & checkpoint diversity |
-| `track1_tfidf_stylo` | `0.40079` | `0.1023` | Exact surface punctuation/character n-grams orthogonal to dense BPE embeddings |
-| **`ref_nll_multifamily` (132 feats)** | `0.21152` | **`0.0854`** | Pure generative log-prob & analytical Fast-DetectGPT curvature across 4 open-weight labs |
-| **`glm4_9b_v5_s2`** | `0.61423` | `0.0252` | Independent Zhipu tokenizer/pretraining (Stage-1 Ep 1 peak) |
+| `gemma2_9b_v5_s2` | `0.64571` | `0.2374` | Highest ensemble weight. Google's 256k tokenizer and pretraining produce errors orthogonal to Qwen's |
+| `qwen3_emb_8b_v5_s2` | `0.64867` | `0.2281` | Strongest solo model (`last_token` + fixed `\n` + `max_len=448`) |
+| `qwen3_14b_v5_s2` | `0.64127` | `0.1931` | High-capacity `28L` `r=32` `mean_no_bos` anchor |
+| `qwen3_emb_8b_v4_s2` | `0.63422` | `0.1286` | Different `100k` data subset and checkpoint |
+| `track1_tfidf_stylo` | `0.40079` | `0.1023` | Exact surface punctuation and character n-grams, orthogonal to dense BPE embeddings |
+| `ref_nll_multifamily` (132 feats) | `0.21152` | `0.0854` | Pure generative log-prob and analytical Fast-DetectGPT curvature across 4 open-weight labs |
+| `glm4_9b_v5_s2` | `0.61423` | `0.0252` | Independent Zhipu tokenizer and pretraining (Stage-1 Ep 1 peak) |
 
-Layered on top of this calibrated Level-1 distribution, nested-CV PB115 calibration (`w18 = 0.5089, w3 = 0.1826` at `40%` cover) + stylometry sibling residual + mild global Sinkhorn pushes the full system to **`0.72202` OOF (`LogLoss 0.7625`)**.
+On top of this calibrated Level-1 distribution, nested-CV PB115 calibration (`w18 = 0.5089, w3 = 0.1826` at `40%` cover), the stylometry sibling residual, and a mild global Sinkhorn bring the full system to `0.72202` OOF (`LogLoss 0.7625`).
 
 ---
 
-<h2 id="critique">9. Honest Engineering Critique: What Remains Between <code>~0.74</code> and the <code>0.82+</code> Frontier</h2>
+<h2 id="critique">9. What remains between <code>~0.74</code> and the <code>0.82+</code> frontier</h2>
 
-The error analysis from the full `0.72202` `v5` + Ref-NLL + PB115 stack (`Lab Accuracy = 0.8877`, `Within-Lab Accuracy = 0.8134`, `<60w = 0.5535` vs. `120–200w = 0.8166` / `>200w = 0.8351`) makes it clear that **lab-level attribution is nearly solved (~89%)**, while **fine-grained within-lab sibling separation** defines the remaining gap between `~0.72–0.75` and `0.82+`:
+Error analysis on the full `0.72202` `v5` + Ref-NLL + PB115 stack (`Lab Accuracy = 0.8877`, `Within-Lab Accuracy = 0.8134`, `<60w = 0.5535` vs. `120–200w = 0.8166` / `>200w = 0.8351`) shows that lab-level attribution is close to solved (~89%). Most of the gap between `~0.72–0.75` and `0.82+` comes from telling sibling models within a lab apart:
 
 <figure class="research-figure">
   <div class="research-figure__frame">
@@ -331,33 +329,33 @@ The error analysis from the full `0.72202` `v5` + Ref-NLL + PB115 stack (`Lab Ac
   <figcaption>Per-Model Recall Across 18 Frontier LLMs and Accuracy by Passage Length</figcaption>
 </figure>
 
-### 1. Four Sibling Confusion Clusters Drive Most Remaining Errors
-| Confused Pair | Bidirectional Errors (Full `0.7220` Stack OOF) | Root Cause & Planned Technical Fix |
+### 1. Four sibling confusion clusters cause most remaining errors
+| Confused pair | Bidirectional errors (full `0.7220` stack OOF) | Root cause and planned fix |
 | :--- | :---: | :--- |
-| **`gemini-3.7-flash` ↔ `gemini-3.8-flash`** | **`91`** (`49 + 42`) | Adjacent Google checkpoints; `Gemma-2-27B` + deeper Google Ref-NLL + clean matched Gemini pairs |
-| **`gpt-5.6-sol` ↔ `gpt-5.6-terra / luna`** | **`60+`** (`25 + 18 + 17`) | Tight OpenAI 5.6 sibling cluster (`gpt-5.6-terra` has only `5,474` HQ rows); targeted clean data + `32B` + `max_len=768` |
-| **`claude-fable-5` ↔ `glm-5.3 / flash`** | **`58`** (`22 + 20 + 16`) | `claude-fable-5` remains the hardest class (`0.4631` recall, up from `0.4027`); needs targeted contrastive pairs |
-| **`gpt-5.5` ↔ `kimi-k3`** | **`35`** (`19 + 16`) | Cross-lab stylistic overlap on concise prose (`kimi-k3` has `5,734` HQ rows) |
+| `gemini-3.7-flash` ↔ `gemini-3.8-flash` | `91` (`49 + 42`) | Adjacent Google checkpoints; `Gemma-2-27B` + deeper Google Ref-NLL + clean matched Gemini pairs |
+| `gpt-5.6-sol` ↔ `gpt-5.6-terra / luna` | `60+` (`25 + 18 + 17`) | Tight OpenAI 5.6 sibling cluster (`gpt-5.6-terra` has only `5,474` HQ rows); targeted clean data + `32B` + `max_len=768` |
+| `claude-fable-5` ↔ `glm-5.3 / flash` | `58` (`22 + 20 + 16`) | `claude-fable-5` is still the hardest class (`0.4631` recall, up from `0.4027`); needs targeted contrastive pairs |
+| `gpt-5.5` ↔ `kimi-k3` | `35` (`19 + 16`) | Cross-lab stylistic overlap on concise prose (`kimi-k3` has `5,734` HQ rows) |
 
-### 2. Data Ceiling on Public Corpora
-Stacking additional LoRA backbones trained on the exact same `ext_v5_hq.parquet` hits diminishing marginal returns around `0.76–0.79`. Pushing past `0.81+` is primarily a **data-quality problem**: generating `10k–20k` ultra-clean, single-paragraph, markdown-free passages specifically for the 6–8 hardest sibling classes (`gemini-3.7/3.8-flash`, `gpt-5.6-sol/terra/luna`, `claude-fable-5`, `qwen3.8-max`, `kimi-k3`) delivers far higher accuracy per dollar than adding a seventh 8B backbone.
+### 2. Public corpora set a data ceiling
+Stacking more LoRA backbones trained on the same `ext_v5_hq.parquet` gives diminishing returns around `0.76–0.79`. Getting past `0.81+` is mostly a data-quality problem. Generating `10k–20k` very clean, single-paragraph, markdown-free passages for the 6 to 8 hardest sibling classes (`gemini-3.7/3.8-flash`, `gpt-5.6-sol/terra/luna`, `claude-fable-5`, `qwen3.8-max`, `kimi-k3`) gets far more accuracy per dollar than adding a seventh 8B backbone.
 
-### 3. Context Truncation (`384` vs `768`), Larger Backbones (`27B/32B`), and Self-Distillation
-Wave 1 trained three of four backbones at `max_len=384` for throughput, clipping closing sentences on longer passages where attribution accuracy exceeds `85%`. The next iteration ([`scripts/launch_phase2_2xh200.sh`](https://github.com/richardyliu/Name-That-LLM/blob/main/scripts/launch_phase2_2xh200.sh)) is already engineered to deploy inside the same `2×T4` native-FP16 memory envelope:
-- **`Qwen3-32B` (`keep=22/64L`, `~23.3 GB` FP16 on `2×T4`, `max_len=512`)**
-- **`Gemma-2-27B` (`keep=18/46L`, `eager`, `~22.3 GB` FP16 on `2×T4`)**
-- **`Qwen3-14B-Base` Long-Context (`keep=28`, `max_len=768`)** + **soft-label self-distillation** from the full ensemble into a compact, highest-ROI runtime lineup (`< 8.5h` total on `2×T4`).
+### 3. Context truncation (`384` vs `768`), larger backbones (`27B/32B`), and self-distillation
+Wave 1 trained three of the four backbones at `max_len=384` for throughput, which clips the closing sentences of longer passages, where attribution accuracy exceeds `85%`. The next iteration ([`scripts/launch_phase2_2xh200.sh`](https://github.com/richardyliu/Name-That-LLM/blob/main/scripts/launch_phase2_2xh200.sh)) is already set up to fit inside the same `2×T4` native-FP16 memory envelope:
+- `Qwen3-32B` (`keep=22/64L`, `~23.3 GB` FP16 on `2×T4`, `max_len=512`)
+- `Gemma-2-27B` (`keep=18/46L`, `eager`, `~22.3 GB` FP16 on `2×T4`)
+- `Qwen3-14B-Base` long-context (`keep=28`, `max_len=768`), plus soft-label self-distillation from the full ensemble into a compact, highest-ROI runtime lineup (`< 8.5h` total on `2×T4`).
 
 ---
 
-<h2 id="reproduce">10. Appendix: Reproducibility & Environment</h2>
+<h2 id="reproduce">10. Appendix: reproducibility and environment</h2>
 
-### Hardware & Measurement Setup
-- **Local Workstation (Data Audit, Stylometry, PB115, Meta-Stacking, Unit Tests):** Apple Silicon Mac, Python 3.12 (`.venv`).
-- **Cloud Training (`v5` & 4-Family Ref-NLL):** Verified On-Demand `2× NVIDIA H200 NVL (143,771 MiB VRAM each)`, AMD EPYC 7663 (`74.7` vCPU, `344 GB` RAM), `220 GB` NVMe (`$7.343/hr`).
-- **Offline Inference Target:** `2× NVIDIA Tesla T4 (15 GiB VRAM each, sm_75)`, `9-hour` wall-clock cap.
+### Hardware and measurement setup
+- Local workstation (data audit, stylometry, PB115, meta-stacking, unit tests): Apple Silicon Mac, Python 3.12 (`.venv`).
+- Cloud training (`v5` and 4-family Ref-NLL): verified on-demand `2× NVIDIA H200 NVL (143,771 MiB VRAM each)`, AMD EPYC 7663 (`74.7` vCPU, `344 GB` RAM), `220 GB` NVMe (`$7.343/hr`).
+- Offline inference target: `2× NVIDIA Tesla T4 (15 GiB VRAM each, sm_75)`, `9-hour` wall-clock cap.
 
-### Exact Reproduction Commands
+### Reproduction commands
 ```bash
 git clone https://github.com/richardyliu/Name-That-LLM.git && cd Name-That-LLM
 
